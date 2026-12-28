@@ -24,22 +24,28 @@ window.addEventListener("resize", resize);
 window.addEventListener("orientationchange", () => setTimeout(resize, 100));
 
 const S = {
+  state: "ready", // ready | playing | win | lose
   cannonX: W / 2,
   mobs: [],
   gates: [],
-  baseHP: 100,
-  baseMaxHP: 100,
+  baseHP: 120,
+  baseMaxHP: 120,
   playerHP: 100,
   coins: 0,
   level: 1,
-  running: true,
+  crowd: 15,
+  maxCrowd: 15,
   elapsed: 0,
-  lastBlue: 0,
+  lastShot: 0,
   lastRed: 0,
-  blueRate: 90,
-  redRate: 700,
+  redRate: 1500,
   reward: 0,
   user: null,
+  nextGateId: 1,
+  divCounter: 0,
+  reason: "",
+  dragging: false,
+  lastT: performance.now(),
 };
 
 const API = location.origin;
@@ -57,60 +63,88 @@ async function api(path, body) {
   return res.json();
 }
 
-function makeGates(level) {
-  const g = [
-    { id: 1, y: 950, x: W * 0.30, type: "x2" },
-    { id: 2, y: 950, x: W * 0.70, type: "div2" },
-    { id: 3, y: 700, x: W * 0.50, type: level >= 3 ? "x3" : "x2" },
-  ];
-  if (level >= 2) {
-    g.push({ id: 4, y: 450, x: W * 0.30, type: "div2" });
-    g.push({ id: 5, y: 450, x: W * 0.70, type: "x2" });
-  }
-  return g;
+function randType(level) {
+  const r = Math.random();
+  if (r < 0.45) return "x2";
+  if (r < 0.70) return level >= 3 ? "x3" : "x2";
+  return "div2";
 }
 
-function reset(level) {
+function makeGate(x, y) {
+  return {
+    id: S.nextGateId++,
+    x,
+    y,
+    w: 190,
+    h: 32,
+    type: randType(S.level),
+  };
+}
+
+function makeInitialGates() {
+  const arr = [];
+  const ys = [180, 440, 700, 960];
+  for (const y of ys) {
+    arr.push(makeGate(W * 0.28, y));
+    arr.push(makeGate(W * 0.72, y));
+    if (Math.random() < 0.4) {
+      arr.push(makeGate(W * 0.50, y - 110));
+    }
+  }
+  return arr;
+}
+
+function reset(level, startCount = 15) {
   S.level = level;
-  S.gates = makeGates(level);
+  S.gates = makeInitialGates();
   S.mobs = [];
-  S.baseHP = 100 + level * 20;
+  S.baseHP = 120 + level * 25;
   S.baseMaxHP = S.baseHP;
   S.playerHP = 100;
-  S.running = true;
+  S.crowd = startCount + level * 2;
+  S.maxCrowd = S.crowd;
   S.elapsed = 0;
-  S.lastBlue = 0;
+  S.lastShot = 0;
   S.lastRed = 0;
-  S.blueRate = Math.max(50, 90 - level * 3);
-  S.redRate = Math.max(250, 700 - level * 40);
+  S.redRate = Math.max(700, 1600 - level * 80);
   S.reward = 0;
+  S.divCounter = 0;
+  S.reason = "";
+  S.state = "ready";
 }
 
 function spawnBlue(x) {
-  S.mobs.push({ x, y: H - 80, team: "blue", speed: 5, passed: new Set() });
+  S.mobs.push({
+    x,
+    y: H - 85,
+    team: "blue",
+    speed: 7.5,
+    passed: new Set(),
+  });
 }
 
 function spawnRed(level) {
   const n = 1 + Math.floor(level / 3);
   for (let i = 0; i < n; i++) {
     S.mobs.push({
-      x: 40 + Math.random() * (W - 80),
-      y: 60,
+      x: 80 + Math.random() * (W - 160),
+      y: 95,
       team: "red",
-      speed: 2.2 + level * 0.05,
+      speed: 2.4 + level * 0.08,
     });
   }
 }
 
 function win() {
-  if (!S.running) return;
-  S.running = false;
+  if (S.state !== "playing") return;
+  S.state = "win";
   finish(true);
 }
 
-function lose() {
-  if (!S.running) return;
-  S.running = false;
+function lose(reason) {
+  if (S.state !== "playing") return;
+  S.state = "lose";
+  S.reason = reason || "Поражение";
   finish(false);
 }
 
@@ -123,65 +157,117 @@ async function finish(winFlag) {
   } catch (e) {
     console.error(e);
   }
-  setTimeout(() => {
-    reset(winFlag ? S.level + 1 : S.level);
-  }, 1200);
 }
 
 function update(dt) {
-  if (!S.running) return;
+  const k = dt / 16.6667;
+
+  // Ворота двигаются всегда
+  for (const g of S.gates) {
+    g.y += 1.35 * k;
+  }
+
+  // Переработка ушедших вниз ворот
+  let minY = H;
+  for (const g of S.gates) {
+    if (g.y < minY) minY = g.y;
+  }
+  for (const g of S.gates) {
+    if (g.y > H + 60) {
+      g.y = minY - 360 - Math.random() * 160;
+      minY = g.y;
+      g.x = [W * 0.28, W * 0.50, W * 0.72][Math.floor(Math.random() * 3)];
+      g.type = randType(S.level);
+      g.id = S.nextGateId++;
+    }
+  }
+
+  if (S.state !== "playing") return;
+
   S.elapsed += dt;
 
-  if (S.elapsed - S.lastBlue > S.blueRate) {
-    S.lastBlue = S.elapsed;
-    if (S.mobs.length < 500) spawnBlue(S.cannonX);
+  // Стрельба ТОЛЬКО пока палец зажат
+  if (S.dragging && S.crowd > 0 && S.elapsed - S.lastShot > 130) {
+    S.lastShot = S.elapsed;
+    S.crowd -= 1;
+    spawnBlue(S.cannonX);
   }
+
+  // Спавн красных
   if (S.elapsed - S.lastRed > S.redRate) {
     S.lastRed = S.elapsed;
     spawnRed(S.level);
   }
 
+  // Движение мобов и ворот
   for (const m of S.mobs) {
     if (m.dead) continue;
+
     if (m.team === "blue") {
       const prevY = m.y;
-      m.y -= m.speed;
+      m.y -= m.speed * k;
+
+      // Пересечение ворот
       for (const g of S.gates) {
         if (m.passed.has(g.id)) continue;
-        if (prevY > g.y && m.y <= g.y && Math.abs(m.x - g.x) <= 90) {
+        if (
+          prevY > g.y &&
+          m.y <= g.y &&
+          Math.abs(m.x - g.x) <= g.w / 2 + 12
+        ) {
           m.passed.add(g.id);
           if (g.type === "x2") {
-            S.mobs.push({ ...m, passed: new Set(m.passed) });
+            S.mobs.push({
+              ...m,
+              x: Math.max(20, Math.min(W - 20, m.x + 18)),
+              passed: new Set(m.passed),
+            });
           } else if (g.type === "x3") {
-            S.mobs.push({ ...m, passed: new Set(m.passed) });
-            S.mobs.push({ ...m, passed: new Set(m.passed) });
+            S.mobs.push({
+              ...m,
+              x: Math.max(20, Math.min(W - 20, m.x - 18)),
+              passed: new Set(m.passed),
+            });
+            S.mobs.push({
+              ...m,
+              x: Math.max(20, Math.min(W - 20, m.x + 18)),
+              passed: new Set(m.passed),
+            });
           } else if (g.type === "div2") {
-            m.dead = true;
+            // Реальное деление пополам: каждый второй исчезает
+            S.divCounter += 1;
+            if (S.divCounter % 2 === 0) {
+              m.dead = true;
+            }
           }
         }
       }
-      if (m.y < 90) {
+
+      // Дошёл до базы
+      if (m.y < 95) {
         m.dead = true;
-        S.baseHP -= 1;
+        S.baseHP -= 2;
         if (S.baseHP <= 0) return win();
       }
     } else {
-      m.y += m.speed;
-      if (m.y > H - 60) {
+      m.y += m.speed * k;
+      if (m.y > H - 65) {
         m.dead = true;
-        S.playerHP -= 10;
-        if (S.playerHP <= 0) return lose();
+        S.playerHP -= 15;
+        if (S.playerHP <= 0) return lose("Пушка уничтожена!");
       }
     }
   }
 
+  // Столкновения синих и красных
   for (let i = 0; i < S.mobs.length; i++) {
     const a = S.mobs[i];
     if (a.dead) continue;
     for (let j = i + 1; j < S.mobs.length; j++) {
       const b = S.mobs[j];
       if (b.dead || a.team === b.team) continue;
-      const dx = a.x - b.x, dy = a.y - b.y;
+      const dx = a.x - b.x;
+      const dy = a.y - b.y;
       if (dx * dx + dy * dy < 26 * 26) {
         a.dead = true;
         b.dead = true;
@@ -191,30 +277,57 @@ function update(dt) {
   }
 
   S.mobs = S.mobs.filter((m) => !m.dead);
+
+  // Если запас кончился и в воздухе нет синих — проигрыш
+  const blueInAir = S.mobs.some((m) => m.team === "blue");
+  if (S.crowd <= 0 && !blueInAir && S.state === "playing") {
+    return lose("Толпа закончилась!");
+  }
+}
+
+function drawRounded(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
 }
 
 function draw() {
   ctx.fillStyle = "#14161e";
   ctx.fillRect(0, 0, W, H);
 
+  // База
   ctx.fillStyle = "#e34b4b";
-  ctx.fillRect(W / 2 - 120, 0, 240, 70);
+  drawRounded(W / 2 - 130, 0, 260, 74, 12);
+  ctx.fill();
   ctx.fillStyle = "#fff";
   ctx.font = "bold 26px system-ui";
   ctx.textAlign = "center";
-  ctx.fillText("BASE", W / 2, 45);
+  ctx.fillText("BASE", W / 2, 46);
 
+  // Ворота
   for (const g of S.gates) {
-    ctx.fillStyle = g.type === "div2" ? "#e34b4b" : "#4bb5e3";
-    ctx.globalAlpha = 0.35;
-    ctx.fillRect(g.x - 90, g.y - 14, 180, 28);
+    const isDiv = g.type === "div2";
+    ctx.fillStyle = isDiv ? "#e34b4b" : "#4bb5e3";
+    ctx.globalAlpha = 0.38;
+    drawRounded(g.x - g.w / 2, g.y - g.h / 2, g.w, g.h, 10);
+    ctx.fill();
     ctx.globalAlpha = 1;
     ctx.fillStyle = "#fff";
-    ctx.font = "bold 22px system-ui";
+    ctx.font = "bold 24px system-ui";
     ctx.textAlign = "center";
-    ctx.fillText(g.type === "div2" ? "÷2" : g.type, g.x, g.y + 8);
+    const label = g.type === "div2" ? "÷2" : g.type === "x2" ? "×2" : "×3";
+    ctx.fillText(label, g.x, g.y + 8);
   }
 
+  // Мобы
   for (const m of S.mobs) {
     ctx.fillStyle = m.team === "blue" ? "#4bb5e3" : "#e34b4b";
     ctx.beginPath();
@@ -222,41 +335,73 @@ function draw() {
     ctx.fill();
   }
 
+  // Пушка
   ctx.fillStyle = "#9aa0b5";
-  ctx.fillRect(S.cannonX - 40, H - 60, 80, 60);
-  ctx.fillStyle = "#fff";
-  ctx.beginPath();
-  ctx.arc(S.cannonX, H - 60, 12, 0, Math.PI * 2);
+  drawRounded(S.cannonX - 44, H - 64, 88, 64, 10);
   ctx.fill();
+  ctx.fillStyle = "#0e0f14";
+  ctx.font = "bold 20px system-ui";
+  ctx.textAlign = "center";
+  ctx.fillText(String(S.crowd), S.cannonX, H - 26);
 
+  // HP бары
   ctx.fillStyle = "#222";
-  ctx.fillRect(20, 80, 220, 14);
+  ctx.fillRect(20, 88, 220, 14);
   ctx.fillStyle = "#e34b4b";
-  ctx.fillRect(20, 80, 220 * Math.max(0, S.baseHP / S.baseMaxHP), 14);
+  ctx.fillRect(20, 88, 220 * Math.max(0, S.baseHP / S.baseMaxHP), 14);
 
   ctx.fillStyle = "#222";
-  ctx.fillRect(W - 240, 80, 220, 14);
+  ctx.fillRect(W - 240, 88, 220, 14);
   ctx.fillStyle = "#4bb5e3";
-  ctx.fillRect(W - 240, 80, 220 * Math.max(0, S.playerHP / 100), 14);
+  ctx.fillRect(W - 240, 88, 220 * Math.max(0, S.playerHP / 100), 14);
 
+  // HUD
   document.getElementById("hudL").textContent = `Ур. ${S.level} · 🪙 ${S.coins}`;
-  document.getElementById("hudR").textContent = S.running
-    ? ""
-    : S.reward
-      ? `+${S.reward} 🪙`
-      : "Поражение";
+  document.getElementById("hudR").textContent = `Толпа: ${S.crowd}`;
+
+  // Экран ожидания
+  if (S.state === "ready") {
+    ctx.fillStyle = "rgba(0,0,0,0.55)";
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "#fff";
+    ctx.font = "bold 40px system-ui";
+    ctx.fillText("CROWD GATES", W / 2, H / 2 - 50);
+    ctx.font = "24px system-ui";
+    ctx.fillText("Зажми палец и веди пушкой", W / 2, H / 2 + 10);
+    ctx.fillStyle = "#4bb5e3";
+    ctx.fillText("Стрельба идёт, пока держишь палец", W / 2, H / 2 + 50);
+  }
+
+  // Победа / поражение
+  if (S.state === "win" || S.state === "lose") {
+    ctx.fillStyle = "rgba(0,0,0,0.65)";
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "#fff";
+    ctx.font = "bold 42px system-ui";
+    ctx.fillText(
+      S.state === "win" ? `ПОБЕДА! +${S.reward} 🪙` : "ПОРАЖЕНИЕ",
+      W / 2,
+      H / 2 - 20
+    );
+    ctx.font = "24px system-ui";
+    ctx.fillText(
+      S.state === "win" ? "Нажми, чтобы продолжить" : S.reason,
+      W / 2,
+      H / 2 + 30
+    );
+    if (S.state === "lose") {
+      ctx.fillText("Нажми, чтобы повторить", W / 2, H / 2 + 70);
+    }
+  }
 }
 
-let lastT = performance.now();
 function loop(t) {
-  const dt = Math.min(50, t - lastT);
-  lastT = t;
+  const dt = Math.min(50, t - S.lastT);
+  S.lastT = t;
   update(dt);
   draw();
   requestAnimationFrame(loop);
 }
-
-let dragging = false;
 
 function setCannon(e) {
   const rect = canvas.getBoundingClientRect();
@@ -267,7 +412,18 @@ function setCannon(e) {
 canvas.addEventListener(
   "pointerdown",
   (e) => {
-    dragging = true;
+    if (S.state === "ready") {
+      S.state = "playing";
+      S.dragging = true;
+    } else if (S.state === "win") {
+      reset(S.level + 1, S.user?.start_count || 15);
+      S.state = "ready";
+    } else if (S.state === "lose") {
+      reset(S.level, S.user?.start_count || 15);
+      S.state = "ready";
+    } else if (S.state === "playing") {
+      S.dragging = true;
+    }
     canvas.setPointerCapture?.(e.pointerId);
     setCannon(e);
     e.preventDefault();
@@ -278,25 +434,29 @@ canvas.addEventListener(
 canvas.addEventListener(
   "pointermove",
   (e) => {
-    if (!dragging) return;
+    if (!S.dragging) return;
     setCannon(e);
     e.preventDefault();
   },
   { passive: false }
 );
 
-canvas.addEventListener("pointerup", () => { dragging = false; });
-canvas.addEventListener("pointercancel", () => { dragging = false; });
+canvas.addEventListener("pointerup", () => {
+  S.dragging = false;
+});
+canvas.addEventListener("pointercancel", () => {
+  S.dragging = false;
+});
 
 (async () => {
   try {
     const r = await api("/api/auth", {});
     S.user = r.user;
     S.coins = r.user.coins;
-    reset(r.user.level);
+    reset(r.user.level, r.user.start_count || 15);
   } catch (e) {
     console.error(e);
-    reset(1);
+    reset(1, 15);
   }
   requestAnimationFrame(loop);
 })();
