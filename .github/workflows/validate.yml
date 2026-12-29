@@ -21,6 +21,7 @@ on:
       - boss-guaranteed-defeat-summary
       - remove-coins-stage-upgrades
       - release-candidate-boss-upgrade
+      - restore-boss-rewards-combat
   pull_request:
     branches:
       - main
