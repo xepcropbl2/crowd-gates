@@ -27,6 +27,8 @@ from aiogram.types import (
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 
+from api.rewards import calculate_run_rewards
+
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
 WEBAPP_URL = (
     os.environ.get("WEBAPP_URL")
@@ -222,6 +224,7 @@ async def profile_text(tg_id: int) -> str:
     history = "\n".join(
         f"{'🟢' if r['result']=='win' else '🔴'} Этап {r['level']} · "
         f"{'Победа' if r['result']=='win' else 'Поражение'} · {r['kills']} убийств"
+        f"{' · 🏅 Бонус босса +' + str(r['reward']) if r['reward'] else ''}"
         for r in recent
     ) or "Пока нет завершённых боёв."
     return (
@@ -231,6 +234,7 @@ async def profile_text(tg_id: int) -> str:
         f"⚔️ Бои: <b>{user.get('total_runs',0)}</b> · "
         f"Победы: <b>{user.get('wins',0)}</b> · Поражения: <b>{user.get('losses',0)}</b>\n"
         f"💀 Убийства: <b>{user.get('total_kills',0)}</b>\n"
+        f"⭐ Рейтинг: <b>{user.get('rating',0)}</b> · Боссов побеждено: <b>{user.get('bosses_defeated',0)}</b>\n"
         f"🔥 Серия побед: <b>{user.get('current_streak',0)}</b> "
         f"(рекорд {user.get('best_streak',0)})\n"
         f"📅 В игре с: <b>{(user.get('registered_at') or 'неизвестно')[:10]}</b>\n\n"
@@ -504,18 +508,42 @@ async def run_finish(payload: dict, u: dict = Depends(verify)):
             raise HTTPException(400, "run session expired")
 
         level = int(session["level"])
-        reward = 0
-        rating_gain = 0
-        await db.execute("UPDATE run_sessions SET status='finished', finished_at=?, reward=?, rating_gain=?, upgrade_choice=? WHERE run_id=? AND status='active'", (now, reward, rating_gain, choice, run_id))
+        boss_defeated = payload.get("boss_defeated") is True
+        reward, rating_gain = calculate_run_rewards(
+            level=level,
+            kills=kills,
+            duration_seconds=int(duration),
+            won=payload["win"],
+            boss_defeated=boss_defeated,
+        )
+        await db.execute(
+            "UPDATE run_sessions SET status='finished', finished_at=?, reward=?, rating_gain=?, upgrade_choice=? "
+            "WHERE run_id=? AND status='active'",
+            (now, reward, rating_gain, choice, run_id),
+        )
         await db.execute("UPDATE users SET coins=0 WHERE telegram_id=?", (u["id"],))
         if payload["win"]:
-            await db.execute("UPDATE users SET level=level+1, wins=wins+1, total_runs=total_runs+1, total_kills=total_kills+?, best_level=MAX(best_level,?), current_streak=current_streak+1, best_streak=MAX(best_streak,current_streak+1), bosses_defeated=bosses_defeated+? WHERE telegram_id=?", (kills, level, 1 if payload.get("boss_defeated") is True else 0, u["id"]))
+            await db.execute(
+                "UPDATE users SET level=level+1, wins=wins+1, total_runs=total_runs+1, "
+                "total_kills=total_kills+?, rating=rating+?, best_level=MAX(best_level,?), "
+                "current_streak=current_streak+1, best_streak=MAX(best_streak,current_streak+1), "
+                "bosses_defeated=bosses_defeated+? WHERE telegram_id=?",
+                (kills, rating_gain, level, 1 if boss_defeated else 0, u["id"]),
+            )
             if choice:
                 column, increment = choices[choice]
                 await db.execute(f"UPDATE users SET {column}={column}+? WHERE telegram_id=?", (increment, u["id"]))
         else:
-            await db.execute("UPDATE users SET level=1, losses=losses+1, total_runs=total_runs+1, total_kills=total_kills+?, best_level=MAX(best_level,?), current_streak=0 WHERE telegram_id=?", (kills, level, u["id"]))
-        await db.execute("INSERT INTO runs(telegram_id,level,result,reward,kills,rating_gain) VALUES(?,?,?,?,?,?)", (u["id"], level, "win" if payload["win"] else "lose", reward, kills, rating_gain))
+            await db.execute(
+                "UPDATE users SET level=1, losses=losses+1, total_runs=total_runs+1, "
+                "total_kills=total_kills+?, rating=rating+?, best_level=MAX(best_level,?), current_streak=0 "
+                "WHERE telegram_id=?",
+                (kills, rating_gain, level, u["id"]),
+            )
+        await db.execute(
+            "INSERT INTO runs(telegram_id,level,result,reward,kills,rating_gain) VALUES(?,?,?,?,?,?)",
+            (u["id"], level, "win" if payload["win"] else "lose", reward, kills, rating_gain),
+        )
         await db.commit()
 
     return {"reward": reward, "rating_gain": rating_gain, "user": await get_user(u["id"])}

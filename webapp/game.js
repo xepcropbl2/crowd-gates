@@ -214,16 +214,18 @@ function beginBossPhase(){
   // Clear enemy attackers but keep friendly troops and the open-field gate course for the boss fight.
   S.mobs=S.mobs.filter(m=>m.team==="blue"&&!m.dead);S.lastWave=S.elapsed;S.lastShot=0;
   const type=["crusher","hunter","devourer"][(S.level-2)%3];
+  // Boss health grows sub-linearly so upgrades remain meaningful through stage 100.
+  const scaledHp=1600+S.level*40+Math.pow(S.level,1.15)*7;
   const specs={
-    crusher:{hp:4500+S.level*180,radius:66,timer:60000,moveEvery:3900,attackEvery:3900,moveRate:.00034},
-    hunter:{hp:4200+S.level*170,radius:43,timer:60000,moveEvery:1450,attackEvery:3300,moveRate:.00135},
-    devourer:{hp:4600+S.level*175,radius:58,timer:60000,moveEvery:2500,attackEvery:4300,moveRate:.00072}
+    crusher:{hp:Math.round(scaledHp*1.12),radius:66,timer:60000,moveEvery:3900,attackEvery:3900,moveRate:.00034},
+    hunter:{hp:Math.round(scaledHp*.92),radius:43,timer:60000,moveEvery:2200,attackEvery:4200,moveRate:.00085},
+    devourer:{hp:Math.round(scaledHp*1.04),radius:58,timer:60000,moveEvery:2500,attackEvery:4300,moveRate:.00072}
   };
   const spec=specs[type];
   S.boss={type,x:rand(170,550),y:rand(340,760),targetX:rand(90,630),targetY:rand(330,900),
     nextMoveAt:S.elapsed+spec.moveEvery,moveEvery:spec.moveEvery,moveRate:spec.moveRate,
     hp:spec.hp,maxHp:spec.hp,radius:spec.radius,timer:spec.timer,attackAt:S.elapsed+2400,
-    attackEvery:spec.attackEvery,hitAt:0,flash:0,warning:null};
+    attackEvery:spec.attackEvery,hitAt:0,flash:0,warning:null,recoverUntil:0,damageFxAt:0};
   S.toast=type==="devourer"?"ПОЖИРАТЕЛЬ! НЕ ДАЙ ЕМУ ПОГЛОТИТЬ ОТРЯД":type==="hunter"?"ОХОТНИК! СЛЕДИ ЗА ЕГО РЫВКАМИ":"РАЗРУШИТЕЛЬ! УХОДИ ОТ УДАРНОЙ ВОЛНЫ";S.toastUntil=performance.now()+4200;
 }
 async function applyUpgrade(choice){
@@ -238,10 +240,18 @@ async function applyUpgrade(choice){
     S.finishPending=false;S.upgradeError="Не удалось сохранить победу и усиление. Нажми «ПРОДОЛЖИТЬ», чтобы повторить.";console.error(err);
   }finally{S.upgradeBusy=false;}
 }
+function previewRunRewards(win){
+  const survived=Math.max(0,Math.min(3600,Math.floor(S.elapsed/1000)));
+  if(!win)return {reward:0,ratingGain:S.kills+Math.floor(survived/4)};
+  const bossBonus=S.bossDefeated?Math.min(120,35+S.level*5):0;
+  return {reward:bossBonus,ratingGain:S.level*20+S.kills*3+Math.floor(survived/2)+bossBonus};
+}
 function completeStage(win,reason=""){
+  const preview=previewRunRewards(win);S.reward=preview.reward;S.ratingGain=preview.ratingGain;
   S.state=win?"win":"lose";S.dragging=false;S.reason=reason;S.bossPhase=false;S.boss=null;S.selectedUpgrade=null;clearPausedGame();
-  // Losses save immediately; a win is committed together with the selected upgrade.
-  if(!win)finish(false);
+  // Commit the result and boss reward immediately. The selected free upgrade is attached
+  // idempotently afterward, so closing the app on the victory screen cannot erase the reward.
+  finish(win);
 }
 function unitRadius(m){
   if(Number.isFinite(m.radius))return m.radius;
@@ -326,12 +336,16 @@ function update(dt) {
   }
   if(S.boss){
     const b=S.boss;b.timer-=dt;b.flash=Math.max(0,b.flash-dt);
-    if(S.elapsed>=b.nextMoveAt){
-      b.targetX=rand(85,635);b.targetY=rand(330,900);
-      b.nextMoveAt=S.elapsed+b.moveEvery;
+    // Freeze the boss while its telegraphed attack resolves; Hunter also has a readable recovery window.
+    const hunterRecovering=b.type==="hunter"&&S.elapsed<(b.recoverUntil||0);
+    if(!b.warning&&!hunterRecovering){
+      if(S.elapsed>=b.nextMoveAt){
+        b.targetX=rand(85,635);b.targetY=rand(330,900);
+        b.nextMoveAt=S.elapsed+b.moveEvery;
+      }
+      const move=1-Math.exp(-dt*b.moveRate);
+      b.x+=(b.targetX-b.x)*move;b.y+=(b.targetY-b.y)*move;
     }
-    const move=1-Math.exp(-dt*b.moveRate);
-    b.x+=(b.targetX-b.x)*move;b.y+=(b.targetY-b.y)*move;
     if(b.warning&&S.elapsed>=b.warning.until){
       const w=b.warning;
       if(w.kind==="slam"||w.kind==="pull"){
@@ -358,20 +372,21 @@ function update(dt) {
           if(unit.dead||unit.team!=="blue")continue;
           const t=clamp(((unit.x-w.fromX)*dx+(unit.y-w.fromY)*dy)/(len2||1),0,1);
           const px=w.fromX+dx*t,py=w.fromY+dy*t;
-          if((unit.x-px)**2+(unit.y-py)**2<82*82){
-            if((unit.shield||0)>0)unit.shield--;else unit.hp-=2;
+          if((unit.x-px)**2+(unit.y-py)**2<68*68){
+            if((unit.shield||0)>0)unit.shield--;else unit.hp-=1.5;
             unit.vx+=(dx/(Math.sqrt(len2)||1))*9;unit.vy+=(dy/(Math.sqrt(len2)||1))*9;
             particle(unit.x,unit.y,"#ff7192",4,3);
             if(unit.hp<=0)unit.dead=true;
           }
         }
         b.x=w.toX;b.y=w.toY;
+        b.targetX=b.x;b.targetY=b.y;b.recoverUntil=S.elapsed+900;b.nextMoveAt=S.elapsed+1500;
       }
       b.warning=null;b.attackAt=S.elapsed+b.attackEvery;
     }
     if(!b.warning&&S.elapsed>=b.attackAt){
       if(b.type==="crusher")b.warning={kind:"slam",x:b.x,y:b.y,radius:235,damage:2,until:S.elapsed+950};
-      else if(b.type==="hunter")b.warning={kind:"dash",fromX:b.x,fromY:b.y,toX:rand(80,640),toY:rand(280,900),until:S.elapsed+560};
+      else if(b.type==="hunter")b.warning={kind:"dash",fromX:b.x,fromY:b.y,toX:rand(80,640),toY:rand(280,900),until:S.elapsed+820};
       else b.warning={kind:"pull",x:b.x,y:b.y,radius:245,damage:1.15,until:S.elapsed+1000};
     }
     if(b.timer<=0){completeStage(false,"Время боя с боссом истекло");return;}
@@ -448,19 +463,29 @@ function update(dt) {
   solveUnitCollisions(k);
   if(S.boss){
     const b=S.boss;
-    // Every nearby troop attacks independently; one unit no longer blocks the whole squad's damage.
-    // The wider attack radius lets troops strike while continuing straight ahead, without homing.
-    const attackers=S.mobs.reduce((n,m)=>n+(!m.dead&&m.team==="blue"&&((m.x-b.x)**2+(m.y-b.y)**2<(b.radius+unitRadius(m)+135)**2)?1:0),0);
-    const squadDps=clamp(70+attackers*.38,70,115);
+    // Continuous squad damage removes per-unit cooldown jitter, especially against the fast Hunter.
+    const attackReach=b.type==="hunter"?185:150;
+    const attackers=[];
+    let damageTotal=0;
     for(const unit of S.mobs){
       if(unit.dead||unit.team!=="blue")continue;
       const dx=unit.x-b.x,dy=unit.y-b.y;
-      const attackRadius=b.radius+unitRadius(unit)+135;
-      if(dx*dx+dy*dy<attackRadius*attackRadius && S.elapsed>=(unit.bossHitAt||0)){
-        unit.bossHitAt=S.elapsed+650;
-        const typeBonus=unit.kind==="marksman"?1.35:unit.kind==="heavy"?1.2:1;
-        b.hp-=squadDps/Math.max(1,attackers)*.65*typeBonus;
-        b.flash=90;particle((unit.x+b.x)/2,(unit.y+b.y)/2,"#ffd36e",2,1.8);
+      const reach=b.radius+unitRadius(unit)+attackReach;
+      if(dx*dx+dy*dy<reach*reach){attackers.push(unit);damageTotal+=Math.max(.5,unit.damage||1);}
+    }
+    if(attackers.length){
+      const averageDamage=damageTotal/attackers.length;
+      const squadDps=clamp(48+attackers.length*.48,48,105);
+      const progressionScale=1+Math.min(1.5,(S.level-1)*.015);
+      const upgradeScale=clamp(1+(averageDamage-1)*.06,1,1.8);
+      const damageScale=clamp(progressionScale*upgradeScale,1,3.2);
+      const hunterOpening=b.type==="hunter"&&S.elapsed<(b.recoverUntil||0)?1.35:1;
+      const typeScale=b.type==="devourer"?1.05:1;
+      b.hp-=squadDps*damageScale*hunterOpening*typeScale*(dt/1000);
+      if(S.elapsed>=b.damageFxAt){
+        b.flash=115;b.damageFxAt=S.elapsed+160;
+        const impact=attackers[Math.floor(attackers.length/2)];
+        particle((impact.x+b.x)/2,(impact.y+b.y)/2,"#ffe08a",3,2.1);
       }
     }
     if(b.hp<=0){S.bossDefeated=true;S.mobs=[];completeStage(true);return;}
@@ -470,16 +495,7 @@ function update(dt) {
     const reds=S.mobs.filter(m=>m.team==="red"&&!m.dead);
     for(const unit of S.mobs){
       if(unit.dead||unit.team!=="blue"||unit.kind!=="marksman") continue;
-      if(S.bossPhase&&S.boss){
-        const dx=S.boss.x-unit.x,dy=S.boss.y-unit.y,d=dx*dx+dy*dy;
-        if(d<=unit.range*unit.range&&S.elapsed>=(unit.nextShot||0)){
-          unit.nextShot=S.elapsed+420;
-          S.boss.hp-=Math.min(.24,unit.damage*.12);
-          S.boss.flash=90;
-          particle((unit.x+S.boss.x)/2,(unit.y+S.boss.y)/2,"#ffe28b",2,1.4);
-        }
-        continue;
-      }
+      if(S.bossPhase&&S.boss)continue;
       let target=null,best=unit.range*unit.range;
       for(const enemy of reds){
         const dx=enemy.x-unit.x,dy=enemy.y-unit.y,d=dx*dx+dy*dy;
@@ -562,6 +578,10 @@ function drawBoss(){
     }
     ctx.setLineDash([]);ctx.restore();
   }
+  if(b.type==="hunter"&&S.elapsed<(b.recoverUntil||0)){
+    ctx.save();ctx.strokeStyle="rgba(111,245,255,.95)";ctx.lineWidth=6;
+    ctx.beginPath();ctx.arc(b.x,b.y,b.radius+25,0,Math.PI*2);ctx.stroke();ctx.restore();
+  }
   const colors={crusher:["#a64b37","#ffb06e"],hunter:["#762d68","#ff82c8"],devourer:["#493b86","#b9a2ff"]};
   const color=colors[b.type]||colors.crusher;
   ctx.save();ctx.translate(b.x,b.y);ctx.rotate(b.type==="hunter"?Math.sin(S.elapsed*.006)*.16:0);
@@ -638,7 +658,7 @@ function drawHud() {
     panel(145,108,430,54,14,"rgba(62,23,37,.94)","rgba(255,116,132,.75)");
     const bossNames={crusher:"РАЗРУШИТЕЛЬ · УДАР ПО ПЛОЩАДИ",hunter:"ОХОТНИК · СКОРОСТНЫЕ РЫВКИ",devourer:"ПОЖИРАТЕЛЬ · ПОГЛОЩАЕТ БОЙЦОВ"};
     text(bossNames[S.boss.type]+" · "+Math.ceil(S.boss.timer/1000)+" СЕК",360,125,12,"#ffd1d8",900);
-    bar(165,147,390,7,S.boss.hp/S.boss.maxHp,"#ff637f");
+    bar(165,147,390,7,S.boss.hp/S.boss.maxHp,S.boss.flash>0?"#fff0c9":"#ff637f");
   }
   if(S.state==="playing") {
     panel(612,42,76,54,14,"rgba(7,19,34,.9)","rgba(123,209,235,.35)");
@@ -699,7 +719,9 @@ function drawOverlay() {
     text("ВРАЖЕСКАЯ БАЗА УНИЧТОЖЕНА",360,457,17,"#a8f5de",800);
     text("ЭТАП ПРОЙДЕН",360,512,22,"#ffe09b",900);
     text("ЛУЧШИЙ РЕЗУЛЬТАТ: "+Math.max(S.user?.best_level||1,S.level)+" ЭТАПОВ",360,540,14,"#b9e8f4",800);
-    text("ВЫБЕРИ ОДНО УСИЛЕНИЕ ДЛЯ СЛЕДУЮЩЕГО ЭТАПА",360,585,14,"#fff",900);
+    text("РЕЙТИНГ +"+S.ratingGain,360,566,15,"#9be9ff",900);
+    if(S.reward>0)text("БОНУС БОССА +"+S.reward,360,592,15,"#ffe09b",900);
+    text("ВЫБЕРИ ОДНО УСИЛЕНИЕ ДЛЯ СЛЕДУЮЩЕГО ЭТАПА",360,620,13,"#fff",900);
     const fireLevel=Math.max(1,S.user?.fire_rate||1);
     const fireNow=1000/fireDelayFor(fireLevel);
     const fireNext=1000/fireDelayFor(fireLevel+1);
@@ -718,7 +740,7 @@ function drawOverlay() {
       text(c.title,c.x+144,c.y+27,15,chosen?"#8ff5ff":"#fff",900);
       text(c.desc,c.x+144,c.y+57,12,"#c0d9e5",650);
     }
-    const hint=S.finishPending?"СОХРАНЯЕМ ПОБЕДУ И УСИЛЕНИЕ...":S.finishError||S.upgradeError||"Выбери усиление и нажми «ПРОДОЛЖИТЬ»";
+    const hint=S.finishPending?"СОХРАНЯЕМ ПОБЕДУ И НАГРАДУ...":S.finishError||S.upgradeError||"Выбери усиление и нажми «ПРОДОЛЖИТЬ»";
     text(hint,360,870,13,"#e0edf4",700);
     panel(112,900,496,66,18,S.selectedUpgrade?"#087e9d":"rgba(255,255,255,.08)",S.selectedUpgrade?"#4fe6ff":"rgba(200,232,245,.25)");
     text(S.upgradeBusy?"ПРИМЕНЯЕМ УСИЛЕНИЕ...":"ПРОДОЛЖИТЬ",360,933,20,S.selectedUpgrade?"#fff":"#91a8b8",900);
