@@ -118,6 +118,7 @@ function reset(level, startCount = 15) {
   // Частота волн растёт постепенно и не опускается ниже 900 мс.
   S.redRate = Math.max(900, 1700 - level * 55);
   S.reward = 0;
+  S.ratingGain = 0;
   S.reason = "";
   S.state = "ready";
 }
@@ -491,13 +492,18 @@ canvas.addEventListener(
         { key: "damage", x: 370, y: H/2 - 24 }
       ];
       const chosen = choices.find(c => x >= c.x && x <= c.x + 280 && y >= c.y && y <= c.y + 72);
+      const nextLevel = S.state === "win" ? S.level + 1 : S.level;
       if (chosen) {
         api("/api/upgrade", { choice: chosen.key }).then(r => {
           S.user = r.user; S.coins = r.user.coins;
-        }).catch(err => console.warn("Upgrade:", err));
+          reset(nextLevel, S.user.start_count || 15);
+        }).catch(err => {
+          console.warn("Upgrade:", err);
+          reset(nextLevel, S.user?.start_count || 15);
+        });
+      } else {
+        reset(nextLevel, S.user?.start_count || 15);
       }
-      const nextLevel = S.state === "win" ? S.level + 1 : S.level;
-      reset(nextLevel, S.user?.start_count || 15);
       S.state = "ready";
     } else if (S.state === "ready") {
       S.state = "playing";
