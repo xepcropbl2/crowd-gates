@@ -215,7 +215,7 @@ function beginBossPhase(){
   S.mobs=S.mobs.filter(m=>m.team==="blue"&&!m.dead);S.lastWave=S.elapsed;S.lastShot=0;
   const type=["crusher","hunter","devourer"][(S.level-2)%3];
   // Boss health grows sub-linearly so upgrades remain meaningful through stage 100.
-  const scaledHp=1900+S.level*65+Math.pow(S.level,1.15)*8;
+  const scaledHp=1700+S.level*45+Math.pow(S.level,1.15)*8;
   const specs={
     crusher:{hp:Math.round(scaledHp*1.12),radius:66,timer:60000,moveEvery:3900,attackEvery:3900,moveRate:.00034},
     hunter:{hp:Math.round(scaledHp*.92),radius:43,timer:60000,moveEvery:2200,attackEvery:4200,moveRate:.00085},
@@ -475,7 +475,7 @@ function update(dt) {
     if(attackers.length){
       const averageDamage=damageTotal/attackers.length;
       const squadDps=clamp(48+attackers.length*.48,48,105);
-      const upgradeScale=clamp(averageDamage,.9,3.2);
+      const upgradeScale=clamp(1+(averageDamage-1)*.12,1,2.4);
       const hunterOpening=b.type==="hunter"&&S.elapsed<(b.recoverUntil||0)?1.35:1;
       const typeScale=b.type==="devourer"?1.05:1;
       b.hp-=squadDps*upgradeScale*hunterOpening*typeScale*(dt/1000);
