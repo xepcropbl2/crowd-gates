@@ -215,26 +215,33 @@ function beginBossPhase(){
   S.mobs=S.mobs.filter(m=>m.team==="blue"&&!m.dead);S.lastWave=S.elapsed;S.lastShot=0;
   const type=["crusher","hunter","devourer"][(S.level-2)%3];
   const specs={
-    crusher:{hp:620+S.level*22,radius:66,timer:20000,moveEvery:3900,attackEvery:3400,moveRate:.00034},
-    hunter:{hp:560+S.level*20,radius:43,timer:20000,moveEvery:1450,attackEvery:2800,moveRate:.00135},
-    devourer:{hp:600+S.level*22,radius:58,timer:20000,moveEvery:2500,attackEvery:3900,moveRate:.00072}
+    crusher:{hp:4500+S.level*180,radius:66,timer:60000,moveEvery:3900,attackEvery:3900,moveRate:.00034},
+    hunter:{hp:4200+S.level*170,radius:43,timer:60000,moveEvery:1450,attackEvery:3300,moveRate:.00135},
+    devourer:{hp:4600+S.level*175,radius:58,timer:60000,moveEvery:2500,attackEvery:4300,moveRate:.00072}
   };
   const spec=specs[type];
   S.boss={type,x:rand(170,550),y:rand(340,760),targetX:rand(90,630),targetY:rand(330,900),
     nextMoveAt:S.elapsed+spec.moveEvery,moveEvery:spec.moveEvery,moveRate:spec.moveRate,
-    hp:spec.hp,maxHp:spec.hp,radius:spec.radius,timer:spec.timer,attackAt:S.elapsed+1900,
+    hp:spec.hp,maxHp:spec.hp,radius:spec.radius,timer:spec.timer,attackAt:S.elapsed+2400,
     attackEvery:spec.attackEvery,hitAt:0,flash:0,warning:null};
-  S.toast=type==="devourer"?"ПОЖИРАТЕЛЬ! БЕРЕГИ ОТРЯД ОТ ЕГО ЗАТЯГИВАНИЯ":"БОСС НА ПОЛЕ! ВЕДИ ОТРЯД ВРУЧНУЮ";S.toastUntil=performance.now()+3600;
+  S.toast=type==="devourer"?"ПОЖИРАТЕЛЬ! НЕ ДАЙ ЕМУ ПОГЛОТИТЬ ОТРЯД":type==="hunter"?"ОХОТНИК! СЛЕДИ ЗА ЕГО РЫВКАМИ":"РАЗРУШИТЕЛЬ! УХОДИ ОТ УДАРНОЙ ВОЛНЫ";S.toastUntil=performance.now()+4200;
 }
 async function applyUpgrade(choice){
   if(S.upgradeBusy||!choice)return;
-  S.upgradeBusy=true;S.upgradeError="";
-  try{const r=await api("/api/upgrade",{choice});S.user=r.user;S.rating=r.user.rating||0;S.selectedUpgrade=null;S.pendingUpgradeChoice=null;clearPausedGame();reset(S.level+1);S.state="ready";startRun();}
-  catch(err){S.upgradeError="Не удалось применить усиление. Нажми «ПРОДОЛЖИТЬ», чтобы повторить.";console.error(err);}
-  finally{S.upgradeBusy=false;}
+  S.upgradeBusy=true;S.finishPending=true;S.upgradeError="";S.pendingUpgradeChoice=choice;
+  try{
+    const r=await api("/api/run/finish",{run_id:S.runId,win:true,kills:S.kills,boss_defeated:!!S.bossDefeated,upgrade_choice:choice});
+    S.user=r.user;S.rating=r.user.rating||0;S.reward=r.reward||0;S.ratingGain=r.rating_gain||0;
+    S.selectedUpgrade=null;S.pendingUpgradeChoice=null;S.finishError="";S.finishPending=false;
+    clearPausedGame();reset(r.user.level||S.level+1);S.state="ready";startRun();
+  }catch(err){
+    S.finishPending=false;S.upgradeError="Не удалось сохранить победу и усиление. Нажми «ПРОДОЛЖИТЬ», чтобы повторить.";console.error(err);
+  }finally{S.upgradeBusy=false;}
 }
 function completeStage(win,reason=""){
-  S.state=win?"win":"lose";S.dragging=false;S.reason=reason;S.bossPhase=false;S.boss=null;S.selectedUpgrade=null;clearPausedGame();finish(win);
+  S.state=win?"win":"lose";S.dragging=false;S.reason=reason;S.bossPhase=false;S.boss=null;S.selectedUpgrade=null;clearPausedGame();
+  // Losses save immediately; a win is committed together with the selected upgrade.
+  if(!win)finish(false);
 }
 function unitRadius(m){
   if(Number.isFinite(m.radius))return m.radius;
@@ -383,6 +390,13 @@ function update(dt) {
     if(m.team==="blue"){
       // Troops never home in on bosses: they keep moving in the direction set by the player.
       m.y-=m.speed*k;
+      // During the bonus round, troops slow down when they reach the boss so the fight
+      // becomes a sustained clash instead of a one-frame pass-through.
+      if(S.bossPhase&&S.boss){
+        const bx=m.x-S.boss.x,by=m.y-S.boss.y;
+        const holdRadius=S.boss.radius+unitRadius(m)+105;
+        if(bx*bx+by*by<holdRadius*holdRadius)m.y+=m.speed*k*.82;
+      }
       for(const g of S.gates){
         if(Math.abs(m.y-g.y)>100 || m.passed.has(g.id)) continue;
         const before=m.prevY-g.prevY, after=m.y-g.y;
@@ -412,7 +426,7 @@ function update(dt) {
         m.dead=true;
         if(S.bossPhase&&S.boss){
           // Troops that cross the enemy line damage the fortress or contribute to the boss assault.
-          S.boss.hp-=Math.max(.7,m.damage||1)*.48;
+          S.boss.hp-=Math.min(1.8,Math.max(.7,m.damage||1)*.12);
           S.boss.flash=100;
           particle(m.x,150,"#ffd36e",3,1.8);
         }else{
@@ -436,27 +450,17 @@ function update(dt) {
     const b=S.boss;
     // Every nearby troop attacks independently; one unit no longer blocks the whole squad's damage.
     // The wider attack radius lets troops strike while continuing straight ahead, without homing.
+    const attackers=S.mobs.reduce((n,m)=>n+(!m.dead&&m.team==="blue"&&((m.x-b.x)**2+(m.y-b.y)**2<(b.radius+unitRadius(m)+135)**2)?1:0),0);
+    const squadDps=clamp(70+attackers*.38,70,115);
     for(const unit of S.mobs){
       if(unit.dead||unit.team!=="blue")continue;
       const dx=unit.x-b.x,dy=unit.y-b.y;
-      const attackRadius=b.radius+unitRadius(unit)+230;
+      const attackRadius=b.radius+unitRadius(unit)+135;
       if(dx*dx+dy*dy<attackRadius*attackRadius && S.elapsed>=(unit.bossHitAt||0)){
-        unit.bossHitAt=S.elapsed+(unit.kind==="marksman"?360:400);
+        unit.bossHitAt=S.elapsed+650;
         const typeBonus=unit.kind==="marksman"?1.35:unit.kind==="heavy"?1.2:1;
-        b.hp-=Math.max(.8,unit.damage||1)*4.5*typeBonus;
+        b.hp-=squadDps/Math.max(1,attackers)*.65*typeBonus;
         b.flash=90;particle((unit.x+b.x)/2,(unit.y+b.y)/2,"#ffd36e",2,1.8);
-      }
-    }
-    if(S.elapsed>=b.attackAt){
-      b.attackAt=S.elapsed+1450;
-      for(const unit of S.mobs){
-        if(unit.dead||unit.team!=="blue")continue;
-        const dx=unit.x-b.x,dy=unit.y-b.y;
-        if(dx*dx+dy*dy<190*190){
-          if((unit.shield||0)>0)unit.shield--;else unit.hp-=Math.max(1,S.level*.12);
-          particle(unit.x,unit.y,"#ff9b72",3,2);
-          if(unit.hp<=0){unit.dead=true;}
-        }
       }
     }
     if(b.hp<=0){S.bossDefeated=true;S.mobs=[];completeStage(true);return;}
@@ -470,7 +474,7 @@ function update(dt) {
         const dx=S.boss.x-unit.x,dy=S.boss.y-unit.y,d=dx*dx+dy*dy;
         if(d<=unit.range*unit.range&&S.elapsed>=(unit.nextShot||0)){
           unit.nextShot=S.elapsed+420;
-          S.boss.hp-=unit.damage*.72;
+          S.boss.hp-=Math.min(.24,unit.damage*.12);
           S.boss.flash=90;
           particle((unit.x+S.boss.x)/2,(unit.y+S.boss.y)/2,"#ffe28b",2,1.4);
         }
@@ -692,7 +696,7 @@ function drawOverlay() {
     ctx.fillStyle="rgba(2,8,16,.78)";ctx.fillRect(0,0,W,H);
     panel(34,340,652,660,30,"rgba(9,53,57,.98)","rgba(93,245,206,.7)");
     text("ПОБЕДА!",360,405,43,"#fff",950);
-    text("КРЕПОСТЬ ПАЛА",360,457,17,"#a8f5de",800);
+    text("ВРАЖЕСКАЯ БАЗА УНИЧТОЖЕНА",360,457,17,"#a8f5de",800);
     text("ЭТАП ПРОЙДЕН",360,512,22,"#ffe09b",900);
     text("ЛУЧШИЙ РЕЗУЛЬТАТ: "+Math.max(S.user?.best_level||1,S.level)+" ЭТАПОВ",360,540,14,"#b9e8f4",800);
     text("ВЫБЕРИ ОДНО УСИЛЕНИЕ ДЛЯ СЛЕДУЮЩЕГО ЭТАПА",360,585,14,"#fff",900);
@@ -714,7 +718,7 @@ function drawOverlay() {
       text(c.title,c.x+144,c.y+27,15,chosen?"#8ff5ff":"#fff",900);
       text(c.desc,c.x+144,c.y+57,12,"#c0d9e5",650);
     }
-    const hint=S.finishPending?"СОХРАНЯЕМ РЕЗУЛЬТАТ...":S.finishError||S.upgradeError||"Выбери усиление и нажми «ПРОДОЛЖИТЬ»";
+    const hint=S.finishPending?"СОХРАНЯЕМ ПОБЕДУ И УСИЛЕНИЕ...":S.finishError||S.upgradeError||"Выбери усиление и нажми «ПРОДОЛЖИТЬ»";
     text(hint,360,870,13,"#e0edf4",700);
     panel(112,900,496,66,18,S.selectedUpgrade?"#087e9d":"rgba(255,255,255,.08)",S.selectedUpgrade?"#4fe6ff":"rgba(200,232,245,.25)");
     text(S.upgradeBusy?"ПРИМЕНЯЕМ УСИЛЕНИЕ...":"ПРОДОЛЖИТЬ",360,933,20,S.selectedUpgrade?"#fff":"#91a8b8",900);
@@ -807,7 +811,11 @@ canvas.addEventListener("pointerdown",async e=>{
     if(S.upgradeBusy)return;
     const cards=[{key:"speed",x:62,y:650},{key:"cannon",x:370,y:650},{key:"damage",x:216,y:762}];
     const chosen=cards.find(v=>hit(p.x,p.y,v));
-    if(chosen){S.selectedUpgrade=chosen.key;S.upgradeError="";return;}
+    if(chosen){
+      // If the server committed a choice but the response was lost, only retry that same choice.
+      if(S.pendingUpgradeChoice&&S.pendingUpgradeChoice!==chosen.key)return;
+      S.selectedUpgrade=chosen.key;S.upgradeError="";return;
+    }
     if(p.x>=90&&p.x<=630&&p.y>=895&&p.y<=980&&S.selectedUpgrade){
       S.pendingUpgradeChoice=S.selectedUpgrade;
       if(S.finishPending)return;
