@@ -504,7 +504,7 @@ canvas.addEventListener(
       } else {
         reset(nextLevel, S.user?.start_count || 15);
       }
-      S.state = "ready";
+      if (!chosen) S.state = "ready";
     } else if (S.state === "ready") {
       S.state = "playing";
       S.dragging = true;
