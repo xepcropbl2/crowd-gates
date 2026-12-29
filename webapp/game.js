@@ -219,9 +219,9 @@ function beginBossPhase(){
   S.mobs=S.mobs.filter(m=>m.team==="blue"&&!m.dead);S.lastWave=S.elapsed;S.lastShot=0;
   const type=["crusher","hunter","devourer"][(S.level-2)%3];
   const specs={
-    crusher:{hp:980+S.level*35,radius:66,timer:20000,moveEvery:3900,attackEvery:3400,moveRate:.00034},
-    hunter:{hp:900+S.level*30,radius:43,timer:20000,moveEvery:1450,attackEvery:2800,moveRate:.00135},
-    devourer:{hp:940+S.level*32,radius:58,timer:20000,moveEvery:2500,attackEvery:3900,moveRate:.00072}
+    crusher:{hp:620+S.level*22,radius:66,timer:20000,moveEvery:3900,attackEvery:3400,moveRate:.00034},
+    hunter:{hp:560+S.level*20,radius:43,timer:20000,moveEvery:1450,attackEvery:2800,moveRate:.00135},
+    devourer:{hp:600+S.level*22,radius:58,timer:20000,moveEvery:2500,attackEvery:3900,moveRate:.00072}
   };
   const spec=specs[type];
   S.boss={type,x:rand(170,550),y:rand(340,760),targetX:rand(90,630),targetY:rand(330,900),
@@ -443,11 +443,11 @@ function update(dt) {
     for(const unit of S.mobs){
       if(unit.dead||unit.team!=="blue")continue;
       const dx=unit.x-b.x,dy=unit.y-b.y;
-      const attackRadius=b.radius+unitRadius(unit)+112;
+      const attackRadius=b.radius+unitRadius(unit)+230;
       if(dx*dx+dy*dy<attackRadius*attackRadius && S.elapsed>=(unit.bossHitAt||0)){
-        unit.bossHitAt=S.elapsed+(unit.kind==="marksman"?440:520);
+        unit.bossHitAt=S.elapsed+(unit.kind==="marksman"?360:400);
         const typeBonus=unit.kind==="marksman"?1.35:unit.kind==="heavy"?1.2:1;
-        b.hp-=Math.max(.8,unit.damage||1)*2.15*typeBonus;
+        b.hp-=Math.max(.8,unit.damage||1)*4.5*typeBonus;
         b.flash=90;particle((unit.x+b.x)/2,(unit.y+b.y)/2,"#ffd36e",2,1.8);
       }
     }
