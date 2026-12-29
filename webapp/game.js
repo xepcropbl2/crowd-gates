@@ -447,12 +447,12 @@ function draw() {
     ctx.fillStyle = "rgba(255,255,255,0.13)"; drawRounded(x+14,y+56,w-28,6,3); ctx.fill();
     ctx.fillStyle = color; drawRounded(x+14,y+56,(w-28)*Math.max(0,Math.min(1,ratio)),6,3); ctx.fill(); ctx.restore();
   }
-  bar(18,96,270,"ЗДОРОВЬЕ БАЗЫ",Math.max(0,Math.ceil(S.baseHP))+" / "+S.baseMaxHP,S.baseHP/S.baseMaxHP,"#ff6378");
-  bar(W-288,96,270,"ЗАЩИТА ПУШКИ",Math.max(0,Math.ceil(S.playerHP))+" / "+(100+Math.max(0,((S.user?.cannon_hp||1)-1)*20)),S.playerHP/(100+Math.max(0,((S.user?.cannon_hp||1)-1)*20)),"#42caff");
+  bar(18,96,210,"ЗДОРОВЬЕ БАЗЫ",Math.max(0,Math.ceil(S.baseHP))+" / "+S.baseMaxHP,S.baseHP/S.baseMaxHP,"#ff6378");
+  bar(W-228,96,210,"ЗАЩИТА ПУШКИ",Math.max(0,Math.ceil(S.playerHP))+" / "+(100+Math.max(0,((S.user?.cannon_hp||1)-1)*20)),S.playerHP/(100+Math.max(0,((S.user?.cannon_hp||1)-1)*20)),"#42caff");
 
-  ctx.fillStyle = "rgba(5,13,27,0.86)"; drawRounded(W/2-145,94,290,48,16); ctx.fill();
+  ctx.fillStyle = "rgba(5,13,27,0.86)"; drawRounded(W/2-110,94,220,48,16); ctx.fill();
   ctx.strokeStyle = "rgba(163,210,255,0.2)"; drawRounded(W/2-145,94,290,48,16); ctx.stroke();
-  ctx.fillStyle = "#f0f8ff"; ctx.font = "800 18px system-ui"; ctx.textAlign = "center";
+  ctx.fillStyle = "#f0f8ff"; ctx.font = "800 14px system-ui"; ctx.textAlign = "center";
   ctx.fillText("УР. "+S.level+"   •   "+S.coins+" ◈   •   "+(S.user?.rating||0)+" RP",W/2,124);
 
   if (S.state === "ready") {
