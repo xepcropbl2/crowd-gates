@@ -101,32 +101,32 @@ function tacticalGateType() {
   const pool = S.level < 6 ? ["damage","shield"] : ["damage","shield","speed"];
   return pool[Math.floor(Math.random()*pool.length)];
 }
-function makeGates() {
-  const result = [];
-  // Only two decision points per arena: four gates total.
-  [650,1010].forEach((y,index) => {
-    const left=makeGate(rand(190,265),y,undefined,{rowId:"row"+index,lane:"left"});
-    const right=makeGate(rand(455,530),y,undefined,{rowId:"row"+index,lane:"right"});
-    const mathGate=gateType(), tacticalGate=tacticalGateType();
-    if ((index+S.level)%2===0) { left.type=mathGate; right.type=tacticalGate; }
-    else { left.type=tacticalGate; right.type=mathGate; }
-    result.push(left,right);
-  });
-  // Rare moving multiplier appears only in advanced stages.
-  if(S.level>=7 && Math.random()<.12) {
-    const y=820;
-    result.push(makeGate(360,y,Math.random()<.8?"x5":"x10",{
-      rowId:"bonus",lane:"center",w:142,moving:true,baseX:360,amplitude:175,
+function makeGateRow(y,index) {
+  const rowId="row"+index;
+  const left=makeGate(rand(190,265),y,undefined,{rowId,lane:"left"});
+  const right=makeGate(rand(455,530),y,undefined,{rowId,lane:"right"});
+  const mathGate=gateType(), tacticalGate=tacticalGateType();
+  if ((index+S.level)%2===0) { left.type=mathGate; right.type=tacticalGate; }
+  else { left.type=tacticalGate; right.type=mathGate; }
+  const row=[left,right];
+  // Very rare moving bonus gate: a high-risk/high-reward extra route.
+  if(S.level>=7 && Math.random()<.05) {
+    row.push(makeGate(360,y,Math.random()<.8?"x5":"x10",{
+      rowId:rowId+"bonus",lane:"center",w:142,moving:true,baseX:360,amplitude:175,
       moveRate:rand(.0007,.001),phase:rand(0,6.28)
     }));
   }
-  return result;
+  return row;
+}
+function makeGates() {
+  // Three visible decisions at the start; new rows enter at a steady rhythm.
+  return [290,650,1010].flatMap((y,index)=>makeGateRow(y,index));
 }
 function reset(level) {
   S.level = Math.max(1, level || 1);
   S.mobs.length = 0; S.particles.length = 0; S.gates = makeGates();
   S.elapsed = 0; S.lastShot = 0; S.lastWave = 0; S.kills = 0;
-  S.spawnIndex = 0; S.nextRangedAt = 0;
+  S.spawnIndex = 0; S.nextRangedAt = 0; S.nextGateAt = 5700; S.nextGateRow = 3;
   S.baseMaxHP = 520 + S.level * 55; S.baseHP = S.baseMaxHP;
   S.cannonMaxHP = 220 + Math.max(0,((S.user?.cannon_hp || 1)-1)*30);
   S.cannonHP = S.cannonMaxHP;
@@ -211,9 +211,12 @@ function update(dt) {
     g.prevY=g.y; g.y+=1.05*k; g.pulse+=.045*k;
     if(g.moving) g.x=g.baseX+Math.sin(S.elapsed*g.moveRate+g.phase)*g.amplitude;
   }
-  // Gates are one-pass tactical decisions: once a pair leaves the arena,
-  // it is removed instead of endlessly respawning more gate rows.
+  // Keep a steady stream of fresh tactical choices without recycling old gates.
   S.gates=S.gates.filter(g=>g.y<=H+100);
+  while(S.elapsed>=S.nextGateAt){
+    S.gates.push(...makeGateRow(290,S.nextGateRow++));
+    S.nextGateAt+=5700;
+  }
   for(const p of S.particles) { p.x+=p.vx*k; p.y+=p.vy*k; p.life-=k; p.vx*=.985; p.vy*=.985; }
   S.particles=S.particles.filter(p=>p.life>0);
 
@@ -491,6 +494,7 @@ function savePausedGame(){
   try{
     const snapshot={level:S.level,runId:S.runId,elapsed:S.elapsed,lastShot:S.lastShot,lastWave:S.lastWave,
       nextGateId:S.nextGateId,spawnIndex:S.spawnIndex,nextRangedAt:S.nextRangedAt,
+       nextGateAt:S.nextGateAt,nextGateRow:S.nextGateRow,
       cannonX:S.cannonX,baseHP:S.baseHP,baseMaxHP:S.baseMaxHP,cannonHP:S.cannonHP,cannonMaxHP:S.cannonMaxHP,
       kills:S.kills,mobs:S.mobs.map(m=>({...m,passed:[...(m.passed||[])]})),gates:S.gates,particles:S.particles,
       coins:S.coins,rating:S.rating};
