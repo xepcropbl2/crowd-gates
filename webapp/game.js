@@ -46,6 +46,13 @@ const S = {
   ratingGain: 0,
   reason: "",
   dragging: false,
+  runId: null,
+  runStarting: false,
+  finishPending: false,
+  finishSubmitted: false,
+  finishError: false,
+  upgradeBusy: false,
+  upgradeError: "",
   lastT: performance.now(),
 };
 
@@ -67,10 +74,15 @@ async function api(path, body) {
 function randType(level) {
   const r = Math.random();
 
-  // На первых уровнях учим базовой механике, затем понемногу добавляем ×3.
-  if (level < 3) return r < 0.55 ? "x2" : "div2";
-  if (r < 0.45) return "x2";
-  if (r < 0.60) return "x3";
+  // В начале чаще даём положительные ворота, чтобы игрок освоил управление.
+  if (level < 3) return r < 0.75 ? "x2" : "div2";
+  if (level < 6) {
+    if (r < 0.42) return "x2";
+    if (r < 0.68) return "x3";
+    return "div2";
+  }
+  if (r < 0.38) return "x2";
+  if (r < 0.68) return "x3";
   return "div2";
 }
 
@@ -90,10 +102,18 @@ function makeInitialGates() {
   const arr = [];
   const ys = [180, 440, 700, 960];
   for (const y of ys) {
-    arr.push(makeGate(W * 0.28, y));
-    arr.push(makeGate(W * 0.72, y));
-    if (Math.random() < 0.4) {
-      arr.push(makeGate(W * 0.50, y - 110));
+    const left = makeGate(W * 0.28, y);
+    const right = makeGate(W * 0.72, y);
+
+    // На каждом ряду есть хотя бы один путь к увеличению толпы.
+    const guaranteedBoost = Math.random() < 0.5 ? left : right;
+    guaranteedBoost.type = S.level < 3 || Math.random() < 0.65 ? "x2" : "x3";
+
+    arr.push(left, right);
+    if (Math.random() < 0.35) {
+      const bonus = makeGate(W * 0.50, y - 110);
+      if (S.level < 3) bonus.type = "x2";
+      arr.push(bonus);
     }
   }
   return arr;
@@ -105,7 +125,7 @@ function reset(level, startCount = 15) {
   S.mobs = [];
   // Здоровье базы растёт плавно: уровни становятся длиннее,
   // но не превращаются в чрезмерно затяжные марафоны.
-  S.baseHP = 120 + level * 15;
+  S.baseHP = 120 + level * 13;
   S.baseMaxHP = S.baseHP;
   S.playerHP = 100 + Math.max(0, ((S.user?.cannon_hp || 1) - 1) * 20);
   S.kills = 0;
@@ -116,10 +136,18 @@ function reset(level, startCount = 15) {
   S.lastShot = 0;
   S.lastRed = 0;
   // Частота волн растёт постепенно и не опускается ниже 900 мс.
-  S.redRate = Math.max(900, 1700 - level * 55);
+  S.redRate = Math.max(1000, 1850 - level * 45);
   S.reward = 0;
   S.ratingGain = 0;
   S.reason = "";
+  S.runId = null;
+  S.runStarting = false;
+  S.finishPending = false;
+  S.finishSubmitted = false;
+  S.finishError = false;
+  S.upgradeBusy = false;
+  S.upgradeError = "";
+  S.dragging = false;
   S.state = "ready";
 }
 
@@ -128,7 +156,8 @@ function spawnBlue(x) {
     x,
     y: H - 85,
     team: "blue",
-    speed: 7.5 + Math.max(0, (S.user?.damage || 1) - 1) * 0.35,
+    speed: 7.5,
+    damage: 1 + Math.max(0, (S.user?.damage || 1) - 1) * 0.25,
     passed: new Set(),
   });
 }
@@ -136,13 +165,13 @@ function spawnBlue(x) {
 function spawnRed(level) {
   // Число противников увеличивается раз в несколько уровней,
   // а скорость ограничена, чтобы поздняя игра оставалась честной.
-  const n = Math.min(4, 1 + Math.floor(Math.max(0, level - 1) / 4));
+  const n = Math.min(3, 1 + Math.floor(Math.max(0, level - 1) / 5));
   const redAlive = S.mobs.reduce(
     (count, mob) => count + (mob.team === "red" && !mob.dead ? 1 : 0),
     0
   );
-  const room = Math.max(0, 45 - redAlive);
-  const speed = Math.min(4.2, 2.2 + level * 0.055);
+  const room = Math.max(0, 36 - redAlive);
+  const speed = Math.min(3.8, 2.0 + level * 0.045);
 
   for (let i = 0; i < Math.min(n, room); i++) {
     const roll = Math.random();
@@ -153,7 +182,7 @@ function spawnRed(level) {
       team: "red",
       kind,
       hp: kind === "tank" ? 2 : 1,
-      speed: kind === "runner" ? speed * 1.45 : kind === "tank" ? speed * 0.72 : speed,
+      speed: kind === "runner" ? Math.min(4.5, speed * 1.2) : kind === "tank" ? speed * 0.75 : speed,
     });
   }
 }
@@ -161,30 +190,43 @@ function spawnRed(level) {
 function win() {
   if (S.state !== "playing") return;
   S.state = "win";
+  S.dragging = false;
   finish(true);
 }
 
 function lose(reason) {
   if (S.state !== "playing") return;
   S.state = "lose";
+  S.dragging = false;
   S.reason = reason || "Поражение";
   finish(false);
 }
 
 async function finish(winFlag) {
+  if (S.finishSubmitted || !S.runId) return;
+  S.finishSubmitted = true;
+  S.finishPending = true;
   try {
-    const r = await api("/api/run/finish", { win: winFlag, kills: S.kills, survived: Math.floor(S.elapsed / 1000) });
+    const r = await api("/api/run/finish", {
+      run_id: S.runId,
+      win: winFlag,
+      kills: S.kills
+    });
     S.user = r.user;
     S.coins = r.user.coins;
     S.reward = r.reward;
     S.ratingGain = r.rating_gain || 0;
   } catch (e) {
-    console.error(e);
+    S.finishError = true;
+    console.error("Не удалось сохранить результат раунда:", e);
+  } finally {
+    S.finishPending = false;
   }
 }
 
 function update(dt) {
   const k = dt / 16.6667;
+  const previousGateY = new Map(S.gates.map((gate) => [gate.id, gate.y]));
 
   // Ворота двигаются всегда
   for (const g of S.gates) {
@@ -213,7 +255,7 @@ function update(dt) {
 
   // Стрельба ТОЛЬКО пока палец зажат
   const fireDelay = Math.max(70, 130 - Math.max(0, (S.user?.fire_rate || 1) - 1) * 8);
-  if (S.dragging && S.crowd > 0 && S.elapsed - S.lastShot > fireDelay) {
+  if (S.dragging && S.crowd > 0 && S.mobs.length < 600 && S.elapsed - S.lastShot > fireDelay) {
     S.lastShot = S.elapsed;
     S.crowd -= 1;
     spawnBlue(S.cannonX);
@@ -242,7 +284,7 @@ function update(dt) {
       for (const g of S.gates) {
         if (m.passed.has(g.id)) continue;
         if (
-          prevY > g.y &&
+          prevY > previousGateY.get(g.id) &&
           m.y <= g.y &&
           Math.abs(m.x - g.x) <= g.w / 2 + 12
         ) {
@@ -279,7 +321,7 @@ function update(dt) {
       // Дошёл до базы
       if (m.y < 95) {
         m.dead = true;
-        S.baseHP -= 2;
+        S.baseHP -= 2 * (m.damage || 1);
         if (S.baseHP <= 0) return win();
       }
     } else {
@@ -323,7 +365,7 @@ function update(dt) {
             const blueUnit = a.team === "blue" ? a : b;
             const redUnit = a.team === "red" ? a : b;
             blueUnit.dead = true;
-            redUnit.hp = (redUnit.hp || 1) - 1;
+            redUnit.hp = (redUnit.hp || 1) - (blueUnit.damage || 1);
             if (redUnit.hp <= 0) {
               redUnit.dead = true;
               S.kills += 1;
@@ -363,6 +405,18 @@ function drawRounded(x, y, w, h, r) {
   ctx.lineTo(x, y + r);
   ctx.quadraticCurveTo(x, y, x + r, y);
   ctx.closePath();
+}
+
+function upgradeCost(choice) {
+  const u = S.user || {};
+  const levels = {
+    crowd: Math.max(1, Math.floor(((u.start_count || 10) - 10) / 3) + 1),
+    speed: Math.max(1, u.fire_rate || 1),
+    cannon: Math.max(1, u.cannon_hp || 1),
+    damage: Math.max(1, u.damage || 1),
+  };
+  const base = { crowd: 10, speed: 15, cannon: 12, damage: 18 };
+  return base[choice] * levels[choice];
 }
 
 function draw() {
@@ -463,7 +517,9 @@ function draw() {
     ctx.strokeStyle = "rgba(105,211,255,0.55)"; ctx.lineWidth = 2; drawRounded(44,H/2-155,W-88,310,30); ctx.stroke();
     ctx.fillStyle = "#fff"; ctx.font = "900 48px system-ui"; ctx.fillText("CROWD GATES",W/2,H/2-70);
     ctx.fillStyle = "#9ce8ff"; ctx.font = "800 24px system-ui"; ctx.fillText("СОБЕРИ СВОЮ АРМИЮ",W/2,H/2-18);
-    ctx.fillStyle = "#dceaf8"; ctx.font = "21px system-ui"; ctx.fillText("Зажми экран и веди пушкой в стороны",W/2,H/2+35);
+    ctx.fillStyle = S.reason ? "#ffb2bd" : "#dceaf8";
+    ctx.font = "19px system-ui";
+    ctx.fillText(S.reason || "Зажми экран и веди пушкой в стороны",W/2,H/2+35);
     ctx.fillStyle = "#087eae"; drawRounded(125,H/2+76,W-250,60,18); ctx.fill();
     ctx.fillStyle = "#fff"; ctx.font = "900 22px system-ui"; ctx.fillText("КОСНИСЬ, ЧТОБЫ НАЧАТЬ",W/2,H/2+115);
   }
@@ -479,10 +535,10 @@ function draw() {
     ctx.fillStyle = "#a9f5df"; ctx.font = "800 23px system-ui"; ctx.fillText("+"+S.reward+" МОНЕТ   •   +"+S.ratingGain+" РЕЙТИНГ",W/2,H/2-135);
     ctx.fillStyle = "#fff"; ctx.font = "800 22px system-ui"; ctx.fillText("ВЫБЕРИ УЛУЧШЕНИЕ",W/2,H/2-86);
     const cards = [
-      ["БОЛЬШЕ БОЙЦОВ","+3 к стартовой толпе",70,H/2-60],
-      ["БЫСТРЕЕ ОГОНЬ","−8 мс между выстрелами",370,H/2-60],
-      ["КРЕПЧЕ ПУШКА","+20 к здоровью",70,H/2+28],
-      ["СИЛЬНЕЕ БОЙЦЫ","+0.35 к скорости",370,H/2+28]
+      ["БОЛЬШЕ БОЙЦОВ","+3 бойца • "+upgradeCost("crowd")+" ◈",70,H/2-60],
+      ["БЫСТРЕЕ ОГОНЬ","−8 мс • "+upgradeCost("speed")+" ◈",370,H/2-60],
+      ["КРЕПЧЕ ПУШКА","+20 HP • "+upgradeCost("cannon")+" ◈",70,H/2+28],
+      ["СИЛЬНЕЕ БОЙЦЫ","+25% урона • "+upgradeCost("damage")+" ◈",370,H/2+28]
     ];
     for (const [title,desc,x,y] of cards) {
       ctx.fillStyle = "rgba(255,255,255,0.12)"; drawRounded(x,y,280,72,14); ctx.fill();
@@ -490,9 +546,32 @@ function draw() {
       ctx.fillStyle = "#fff"; ctx.font = "800 17px system-ui"; ctx.fillText(title,x+140,y+27);
       ctx.fillStyle = "#bdd9e9"; ctx.font = "14px system-ui"; ctx.fillText(desc,x+140,y+51);
     }
-    ctx.fillStyle = "#e2eff8"; ctx.font = "17px system-ui"; ctx.fillText("Коснись карточки для покупки • вне карточек — дальше",W/2,H/2+144);
+    ctx.fillStyle = S.finishError ? "#ffb2bd" : "#e2eff8";
+    ctx.font = "17px system-ui";
+    const resultHint = S.finishPending ? "СОХРАНЯЕМ РЕЗУЛЬТАТ..." :
+      S.finishError ? "Результат не сохранён. Коснись для повтора." :
+      S.upgradeBusy ? "ПОКУПАЕМ УЛУЧШЕНИЕ..." :
+      S.upgradeError ? S.upgradeError : "Коснись улучшения • вне карточек — дальше";
+    ctx.fillText(resultHint,W/2,H/2+144);
   }
 }
+async function startRun() {
+  if (S.runStarting || S.state !== "ready") return;
+  S.runStarting = true;
+  try {
+    const r = await api("/api/run/start", {});
+    S.runId = r.run_id;
+    S.level = r.level || S.level;
+    S.state = "playing";
+  } catch (e) {
+    console.error("Не удалось начать игровой раунд:", e);
+    S.dragging = false;
+    S.reason = "Не удалось подключиться к серверу. Проверь Telegram и попробуй снова.";
+  } finally {
+    S.runStarting = false;
+  }
+}
+
 function loop(t) {
   const dt = Math.min(50, t - S.lastT);
   S.lastT = t;
@@ -509,44 +588,68 @@ function setCannon(e) {
 
 canvas.addEventListener(
   "pointerdown",
-  (e) => {
+  async (e) => {
+    canvas.setPointerCapture?.(e.pointerId);
+    setCannon(e);
+
     if (S.state === "win" || S.state === "lose") {
-      const x = ((e.clientX - canvas.getBoundingClientRect().left) / canvas.getBoundingClientRect().width) * W;
-      const y = ((e.clientY - canvas.getBoundingClientRect().top) / canvas.getBoundingClientRect().height) * H;
+      if (S.finishPending || S.upgradeBusy) {
+        e.preventDefault();
+        return;
+      }
+      if (S.finishError) {
+        S.finishSubmitted = false;
+        S.finishError = false;
+        finish(S.state === "win");
+        e.preventDefault();
+        return;
+      }
+
+      const rect = canvas.getBoundingClientRect();
+      const x = ((e.clientX - rect.left) / rect.width) * W;
+      const y = ((e.clientY - rect.top) / rect.height) * H;
       const choices = [
-        { key: "crowd", x: 70, y: H/2 - 112 },
-        { key: "speed", x: 370, y: H/2 - 112 },
-        { key: "cannon", x: 70, y: H/2 - 24 },
-        { key: "damage", x: 370, y: H/2 - 24 }
+        { key: "crowd", x: 70, y: H/2 - 60 },
+        { key: "speed", x: 370, y: H/2 - 60 },
+        { key: "cannon", x: 70, y: H/2 + 28 },
+        { key: "damage", x: 370, y: H/2 + 28 }
       ];
       const chosen = choices.find(c => x >= c.x && x <= c.x + 280 && y >= c.y && y <= c.y + 72);
       const nextLevel = S.state === "win" ? S.level + 1 : S.level;
+
       if (chosen) {
-        api("/api/upgrade", { choice: chosen.key }).then(r => {
-          S.user = r.user; S.coins = r.user.coins;
-          reset(nextLevel, S.user.start_count || 15);
-        }).catch(err => {
+        S.upgradeBusy = true;
+        S.upgradeError = "";
+        try {
+          const r = await api("/api/upgrade", { choice: chosen.key });
+          S.user = r.user;
+          S.coins = r.user.coins;
+          reset(nextLevel, S.user.start_count || 10);
+        } catch (err) {
           console.warn("Upgrade:", err);
-          reset(nextLevel, S.user?.start_count || 15);
-        });
+          S.upgradeError = String(err.message || err).includes("not enough coins")
+            ? "Не хватает монет для этого улучшения"
+            : "Не удалось купить улучшение. Попробуй ещё раз.";
+        } finally {
+          S.upgradeBusy = false;
+        }
       } else {
-        reset(nextLevel, S.user?.start_count || 15);
+        reset(nextLevel, S.user?.start_count || 10);
       }
-      if (!chosen) S.state = "ready";
-    } else if (S.state === "ready") {
-      S.state = "playing";
+      e.preventDefault();
+      return;
+    }
+
+    if (S.state === "ready") {
+      if (S.runStarting) {
+        e.preventDefault();
+        return;
+      }
       S.dragging = true;
-    } else if (S.state === "win") {
-      reset(S.level + 1, S.user?.start_count || 15);
-      S.state = "ready";
-    } else if (S.state === "lose") {
-      reset(S.level, S.user?.start_count || 15);
-      S.state = "ready";
+      startRun();
     } else if (S.state === "playing") {
       S.dragging = true;
     }
-    canvas.setPointerCapture?.(e.pointerId);
-    setCannon(e);
     e.preventDefault();
   },
   { passive: false }
