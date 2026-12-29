@@ -145,11 +145,15 @@ function spawnRed(level) {
   const speed = Math.min(4.2, 2.2 + level * 0.055);
 
   for (let i = 0; i < Math.min(n, room); i++) {
+    const roll = Math.random();
+    const kind = roll < 0.16 ? "tank" : roll < 0.38 ? "runner" : "normal";
     S.mobs.push({
       x: 80 + Math.random() * (W - 160),
       y: 95,
       team: "red",
-      speed,
+      kind,
+      hp: kind === "tank" ? 2 : 1,
+      speed: kind === "runner" ? speed * 1.45 : kind === "tank" ? speed * 0.72 : speed,
     });
   }
 }
@@ -316,9 +320,14 @@ function update(dt) {
           const dx = a.x - b.x;
           const dy = a.y - b.y;
           if (dx * dx + dy * dy < 26 * 26) {
-            a.dead = true;
-            b.dead = true;
-            S.kills += 1;
+            const blueUnit = a.team === "blue" ? a : b;
+            const redUnit = a.team === "red" ? a : b;
+            blueUnit.dead = true;
+            redUnit.hp = (redUnit.hp || 1) - 1;
+            if (redUnit.hp <= 0) {
+              redUnit.dead = true;
+              S.kills += 1;
+            }
             collided = true;
             break;
           }
