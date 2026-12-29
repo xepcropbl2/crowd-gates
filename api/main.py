@@ -650,9 +650,9 @@ async def run_finish(payload: dict, u: dict = Depends(verify)):
 CANNON_CATALOG = {
     "standard": {"name": "Стандартная", "price": 0, "damage": 1.0, "fire_rate": 1.0, "armor": 1.0, "description": "Сбалансированная пушка"},
     "assault": {"name": "Штурмовая", "price": 350, "damage": 1.20, "fire_rate": 1.08, "armor": 1.0, "description": "+20% урона, +8% скорострельности"},
-    "rapid": {"name": "Скорострельная", "price": 500, "damage": 1.0, "fire_rate": 1.28, "armor": 0.95, "description": "+28% скорострельности"},
-    "siege": {"name": "Осадная", "price": 900, "damage": 1.45, "fire_rate": 0.88, "armor": 1.15, "description": "+45% урона, +15% брони"},
-    "bastion": {"name": "Бастион", "price": 1200, "damage": 1.15, "fire_rate": 1.0, "armor": 1.55, "description": "+55% брони, +15% урона"},
+    "rapid": {"name": "Скорострельная", "price": 2200, "damage": 1.0, "fire_rate": 1.28, "armor": 0.95, "description": "+28% скорострельности"},
+    "siege": {"name": "Осадная", "price": 8000, "damage": 1.45, "fire_rate": 0.88, "armor": 1.15, "description": "+45% урона, +15% брони"},
+    "bastion": {"name": "Бастион", "price": 25000, "damage": 1.15, "fire_rate": 1.0, "armor": 1.55, "description": "+55% брони, +15% урона"},
 }
 
 
