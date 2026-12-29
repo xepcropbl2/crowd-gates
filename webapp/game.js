@@ -505,7 +505,8 @@ function restorePausedGame(){
   try{
     const raw=localStorage.getItem("crowdGatesPausedV1");if(!raw)return false;
     const p=JSON.parse(raw);if(!p.runId)return false;
-    Object.assign(S,p);S.mobs=(p.mobs||[]).map(m=>({...m,passed:new Set(m.passed||[])}));
+    Object.assign(S,p);S.nextGateAt=Number.isFinite(p.nextGateAt)?p.nextGateAt:S.elapsed+5700;S.nextGateRow=Number.isFinite(p.nextGateRow)?p.nextGateRow:3;
+    S.mobs=(p.mobs||[]).map(m=>({...m,passed:new Set(m.passed||[])}));
     S.gates=p.gates||[];S.particles=p.particles||[];S.state="paused";S.dragging=false;return true;
   }catch(e){console.warn("Pause restore failed",e);return false;}
 }
