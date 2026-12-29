@@ -15,6 +15,7 @@ on:
       - bot-menu-idempotent-callback
       - unit-physics-collisions
       - performance-gates-bosses
+      - bosses-stage-leaderboard
   pull_request:
     branches:
       - main

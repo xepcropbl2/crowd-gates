@@ -27,7 +27,7 @@ const S = {
   finishError: "", upgradeBusy: false, upgradeError: "",
   nextGateId: 1, lastFrame: performance.now(), shake: 0,
   spawnIndex: 0, nextRangedAt: 0,
-  toast: "", toastUntil: 0
+  toast: "", toastUntil: 0, boss: null, bossEligible: false, bossSpawned: false, bossDefeated: false
 };
 const API = location.origin;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -130,6 +130,7 @@ function reset(level) {
   S.mobs.length = 0; S.particles.length = 0; S.gates = makeGates();
   S.elapsed = 0; S.lastShot = 0; S.lastWave = 0; S.kills = 0;
   S.spawnIndex = 0; S.nextRangedAt = 0; S.nextGateAt = 6200; S.nextGateRow = 3;
+  S.boss=null; S.bossSpawned=false; S.bossDefeated=false; S.bossEligible=S.level>=2 && (S.level===2 || Math.random()<0.25);
   S.baseMaxHP = 520 + S.level * 55; S.baseHP = S.baseMaxHP;
   S.cannonMaxHP = 220 + Math.max(0,((S.user?.cannon_hp || 1)-1)*20);
   S.cannonHP = S.cannonMaxHP;
@@ -166,15 +167,17 @@ function spawnBlue(x) {
 function spawnRed() {
   const alive = S.mobs.reduce((n,m)=>n+(m.team==="red"&&!m.dead?1:0),0);
   // Enemy assaults arrive as real waves, not tiny groups.
-  const count = Math.min(16,8+Math.floor((S.level-1)*.75));
-  const speed = Math.min(4.1,2.25+S.level*.055);
+  const count = Math.min(28,8+Math.floor((S.level-1)*1.05));
+  const scale = 1 + Math.min(1.8,(S.level-1)*0.115);
+  const damageScale = 1 + Math.min(1.5,(S.level-1)*0.085);
+  const speed = Math.min(5.2,2.25+S.level*.075);
   for(let i=0;i<count && alive+i<120 && S.mobs.length<MAX_ACTIVE_UNITS;i++){
     const r=Math.random(), kind=r<.2?"tank":r<.55?"runner":"soldier";
     S.mobs.push({
       x:rand(45,W-45),y:rand(138,168),prevY:150,team:"red",kind,
-      hp:kind==="tank"?4:kind==="runner"?2:1,
-      maxHp:kind==="tank"?4:kind==="runner"?2:1,
-      damage:kind==="tank"?2.2:kind==="runner"?1.35:1,
+      hp:Math.ceil((kind==="tank"?4:kind==="runner"?2:1)*scale),
+      maxHp:Math.ceil((kind==="tank"?4:kind==="runner"?2:1)*scale),
+      damage:(kind==="tank"?2.2:kind==="runner"?1.35:1)*damageScale,
       speed:kind==="runner"?speed*1.3:kind==="tank"?speed*.72:speed,
       radius:kind==="tank"?20:kind==="runner"?12:15,
       mass:kind==="tank"?2.8:kind==="runner"?.72:1,
@@ -198,7 +201,7 @@ async function finish(win) {
   if(S.finishPending || !S.runId) return;
   S.finishPending=true; S.finishError="";
   try {
-    const r=await api("/api/run/finish",{run_id:S.runId,win,kills:S.kills});
+    const r=await api("/api/run/finish",{run_id:S.runId,win,kills:S.kills,boss_defeated:!!S.bossDefeated});
     S.user=r.user; S.coins=r.user.coins; S.rating=r.user.rating||0;
     S.reward=r.reward||0; S.ratingGain=r.rating_gain||0;
   } catch(e) {
@@ -295,7 +298,21 @@ function update(dt) {
   if(S.dragging && S.mobs.length<MAX_ACTIVE_UNITS && now-S.lastShot>=fireDelay) {
     S.lastShot=now; spawnBlue(S.cannonX);
   }
-  const waveDelay=Math.max(1000,1650-S.level*28);
+  if(S.bossEligible&&!S.bossSpawned&&S.elapsed>=4500){
+    S.bossSpawned=true;
+    S.boss={x:rand(170,550),y:470,targetX:rand(90,630),targetY:rand(300,880),nextMoveAt:S.elapsed+900,
+      hp:260+S.level*55,maxHp:260+S.level*55,radius:54,timer:55000,attackAt:0,hitAt:0,flash:0};
+    S.toast="ОХОТА НА БОССА!";S.toastUntil=performance.now()+2600;
+  }
+  if(S.boss){
+    const b=S.boss;b.timer-=dt;
+    if(S.elapsed>=b.nextMoveAt){b.targetX=rand(90,630);b.targetY=rand(300,880);b.nextMoveAt=S.elapsed+rand(900,1700);}
+    const move=1-Math.exp(-dt*.00105);
+    b.x+=(b.targetX-b.x)*move;b.y+=(b.targetY-b.y)*move;
+    b.flash=Math.max(0,b.flash-dt);
+    if(b.timer<=0){S.boss=null;S.toast="БОСС СКРЫЛСЯ. ЭТАП ПРОДОЛЖАЕТСЯ";S.toastUntil=performance.now()+2600;}
+  }
+  const waveDelay=Math.max(820,1650-S.level*34);
   if(now-S.lastWave>=waveDelay){S.lastWave=now;spawnRed();}
 
   const born=[];
@@ -343,6 +360,30 @@ function update(dt) {
   if(born.length) S.mobs.push(...born.slice(0,Math.max(0,580-S.mobs.length)));
 
   solveUnitCollisions(k);
+  if(S.boss){
+    const b=S.boss;
+    for(const unit of S.mobs){
+      if(unit.dead||unit.team!=="blue")continue;
+      const dx=unit.x-b.x,dy=unit.y-b.y,rr=b.radius+unitRadius(unit);
+      if(dx*dx+dy*dy<rr*rr && S.elapsed>=b.hitAt){
+        b.hp-=Math.max(.7,unit.damage||1)*1.35;b.hitAt=S.elapsed+110;
+        b.flash=90;particle(unit.x,unit.y,"#ffd36e",2,1.5);
+      }
+    }
+    if(S.elapsed>=b.attackAt){
+      b.attackAt=S.elapsed+1450;
+      for(const unit of S.mobs){
+        if(unit.dead||unit.team!=="blue")continue;
+        const dx=unit.x-b.x,dy=unit.y-b.y;
+        if(dx*dx+dy*dy<190*190){
+          if((unit.shield||0)>0)unit.shield--;else unit.hp-=Math.max(1,S.level*.12);
+          particle(unit.x,unit.y,"#ff9b72",3,2);
+          if(unit.hp<=0){unit.dead=true;}
+        }
+      }
+    }
+    if(b.hp<=0){S.boss=null;S.bossDefeated=true;S.toast="БОСС ПОБЕЖДЁН! БОНУС К МОНЕТАМ";S.toastUntil=performance.now()+3600;}
+  }
   if(S.elapsed>=S.nextRangedAt){
     S.nextRangedAt=S.elapsed+360;
     const reds=S.mobs.filter(m=>m.team==="red"&&!m.dead);
@@ -417,6 +458,17 @@ function drawGate(g,t) {
   text(labels[g.type]||(g.moving?"РЕДКИЙ БОНУС":"УСИЛЕНИЕ"),0,23,10,good?"#baf4ff":"#ffd0da",800);
   ctx.restore();
 }
+function drawBoss(){
+  if(!S.boss)return;
+  const b=S.boss;ctx.save();ctx.translate(b.x,b.y);
+  ctx.shadowColor="#ff496f";ctx.shadowBlur=32;
+  ctx.fillStyle=b.flash>0?"#fff0c9":"#8e294d";ctx.beginPath();ctx.arc(0,0,b.radius,0,Math.PI*2);ctx.fill();
+  ctx.shadowBlur=0;ctx.lineWidth=7;ctx.strokeStyle="#ff8ca4";ctx.stroke();
+  ctx.fillStyle="#ffd5df";ctx.beginPath();ctx.arc(-18,-8,7,0,Math.PI*2);ctx.arc(18,-8,7,0,Math.PI*2);ctx.fill();
+  ctx.strokeStyle="#ffd5df";ctx.lineWidth=5;ctx.beginPath();ctx.arc(0,13,22,.15,Math.PI-.15);ctx.stroke();
+  text("БОСС",0,-b.radius-18,15,"#ffd3dc",950);
+  ctx.restore();
+}
 function drawUnit(m,t) {
   const blue=m.team==="blue", color=blue?(m.kind==="heavy"?"#ffcf72":m.kind==="marksman"?"#b99aff":"#48d9ff"):m.kind==="tank"?"#ffb35d":m.kind==="runner"?"#ff6a9c":"#ff6679";
   const bob=Math.sin(m.phase)*3;
@@ -457,6 +509,11 @@ function drawHud() {
   text("◈ "+S.coins,112,298,19,"#ffd783",900);
   text("БОЙЦЫ  "+S.mobs.filter(m=>m.team==="blue").length,360,298,16,"#bfeeff",800);
   text("УБИЙСТВА  "+S.kills,600,298,16,"#ff9aaa",800);
+  if(S.boss){
+    panel(165,112,390,48,14,"rgba(62,23,37,.94)","rgba(255,116,132,.75)");
+    text("БОСС · "+Math.ceil(S.boss.timer/1000)+" СЕК",360,128,13,"#ffd1d8",900);
+    bar(185,143,350,7,S.boss.hp/S.boss.maxHp,"#ff637f");
+  }
   if(S.state==="playing") {
     panel(612,42,76,54,14,"rgba(7,19,34,.9)","rgba(123,209,235,.35)");
     text("Ⅱ",650,69,27,"#fff",900);
@@ -470,8 +527,10 @@ function drawOverlay() {
     text("GATES",360,484,66,"#fff",950);
     text("СОБЕРИ АРМИЮ. ПРОРВИСЬ К КРЕПОСТИ.",360,548,17,"#c6e8f1",800);
     panel(92,630,536,96,20,"#087e9d","#4fe6ff");
-    text(S.state==="loading"?"ПОДКЛЮЧАЕМСЯ...":S.runStarting?"ВОЗВРАЩАЕМСЯ В БОЙ...":"ПРОДОЛЖИТЬ БОЙ",360,678,22,"#fff",900);
-    text("Сохранённый раунд откроется с того же места",360,790,15,"#b5d3df",600);
+    const paused=(()=>{try{return !!localStorage.getItem("crowdGatesPausedV1");}catch(_){return false;}})();
+    text(S.state==="loading"?"ПОДКЛЮЧАЕМСЯ...":S.runStarting?"ЗАПУСКАЕМ...":paused?"ВОЗОБНОВИТЬ БОЙ":"НАЧАТЬ ИГРУ",360,678,22,"#fff",900);
+    text("Лучший результат: "+(S.user?.best_level||1)+" этапов",360,790,17,"#b5d3df",700);
+    text("Удерживай экран, чтобы выпускать бойцов",360,825,14,"#8fb5c8",600);
   }
   if(S.state==="paused"){
     ctx.fillStyle="rgba(2,8,16,.82)";ctx.fillRect(0,0,W,H);
@@ -489,12 +548,13 @@ function drawOverlay() {
     panel(34,340,652,660,30,win?"rgba(9,53,57,.98)":"rgba(61,23,42,.98)",win?"rgba(93,245,206,.7)":"rgba(255,113,143,.7)");
     text(win?"ПОБЕДА!":"ПОРАЖЕНИЕ",360,405,43,"#fff",950);
     text(win?"КРЕПОСТЬ ПАЛА":"ОБОРОНА НЕ УДЕРЖАЛАСЬ",360,457,17,win?"#a8f5de":"#ffc0cd",800);
-    text("+"+S.reward+" МОНЕТ     +"+S.ratingGain+" RP",360,512,22,"#ffe09b",900);
-    text("ВЫБЕРИ ОДНО УЛУЧШЕНИЕ",360,572,19,"#fff",900);
+    text("+"+S.reward+" МОНЕТ",360,512,22,"#ffe09b",900);
+    text("ЛУЧШИЙ РЕЗУЛЬТАТ: "+Math.max(S.user?.best_level||1,S.level)+" ЭТАПОВ",360,540,14,"#b9e8f4",800);
+    text("УСИЛЬ ОБОРОНУ ПЕРЕД СЛЕДУЮЩИМ ЭТАПОМ",360,585,15,"#fff",900);
     const cards=[
-      {key:"speed",x:62,y:650,title:"СКОРОСТЬ ОГНЯ",desc:"быстрее выпуск бойцов",cost:upgradeCost("speed")},
-      {key:"cannon",x:370,y:650,title:"БРОНЯ ОРУДИЯ",desc:"+20 к прочности",cost:upgradeCost("cannon")},
-      {key:"damage",x:216,y:762,title:"СИЛА АРМИИ",desc:"+25% урона",cost:upgradeCost("damage")}
+      {key:"speed",x:62,y:650,title:"СКОРОСТЬ ВЫПУСКА",desc:"−6 мс между бойцами",cost:upgradeCost("speed")},
+      {key:"cannon",x:370,y:650,title:"ЗАЩИТА БАЗЫ",desc:"+20 ед. прочности",cost:upgradeCost("cannon")},
+      {key:"damage",x:216,y:762,title:"УРОН ОТРЯДА",desc:"+25% урона бойцов",cost:upgradeCost("damage")}
     ];
     for(const c of cards){
       panel(c.x,c.y,288,94,17,"rgba(255,255,255,.09)","rgba(200,232,245,.25)");
@@ -529,6 +589,7 @@ function draw(t) {
   if(S.shake>0){ctx.translate(rand(-S.shake,S.shake),rand(-S.shake,S.shake));S.shake=Math.max(0,S.shake-.6);}
   drawBackground(t);drawFortress(t);
   for(const g of S.gates) drawGate(g,t);
+  if(S.boss)drawBoss();
   for(const m of S.mobs) drawUnit(m,t);
   for(let i=0;i<S.particles.length;i++){
     const p=S.particles[i];ctx.globalAlpha=clamp(p.life/p.max,0,1);ctx.fillStyle=p.color;
@@ -549,7 +610,7 @@ function savePausedGame(){
        nextGateAt:S.nextGateAt,nextGateRow:S.nextGateRow,
       cannonX:S.cannonX,baseHP:S.baseHP,baseMaxHP:S.baseMaxHP,cannonHP:S.cannonHP,cannonMaxHP:S.cannonMaxHP,
       kills:S.kills,mobs:S.mobs.map(m=>({...m,passed:[...(m.passed||[])]})),gates:S.gates,particles:S.particles,
-      coins:S.coins,rating:S.rating};
+      coins:S.coins,rating:S.rating,boss:S.boss,bossEligible:S.bossEligible,bossSpawned:S.bossSpawned,bossDefeated:S.bossDefeated};
     localStorage.setItem("crowdGatesPausedV1",JSON.stringify(snapshot));
   }catch(e){console.warn("Pause save failed",e);}
 }
