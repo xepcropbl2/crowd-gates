@@ -9,6 +9,7 @@ on:
       - strategic-gameplay
       - gameplay-density-fix
       - gate-one-pass-fix
+      - continuous-tactical-gates
   pull_request:
     branches:
       - main
