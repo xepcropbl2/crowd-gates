@@ -527,7 +527,7 @@ async def upgrade(payload: dict, u: dict = Depends(verify)):
     # One free permanent defensive upgrade is selected after every cleared stage.
     choices = {
         "speed": ("fire_rate", 1),
-        "cannon": ("cannon_hp", 20),
+        "cannon": ("cannon_hp", 1),
         "damage": ("damage", 1),
     }
     choice = payload.get("choice")
