@@ -6,6 +6,7 @@ on:
       - main
       - game-overhaul
       - game-redesign
+      - strategic-gameplay
   pull_request:
     branches:
       - main
