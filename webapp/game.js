@@ -40,8 +40,10 @@ const S = {
   lastRed: 0,
   redRate: 1500,
   reward: 0,
+  kills: 0,
   user: null,
   nextGateId: 1,
+  ratingGain: 0,
   reason: "",
   dragging: false,
   lastT: performance.now(),
@@ -105,8 +107,9 @@ function reset(level, startCount = 15) {
   // но не превращаются в чрезмерно затяжные марафоны.
   S.baseHP = 120 + level * 15;
   S.baseMaxHP = S.baseHP;
-  S.playerHP = 100;
-  // Стартовая толпа усиливается, но рост ограничен для сохранения баланса.
+  S.playerHP = 100 + Math.max(0, ((S.user?.cannon_hp || 1) - 1) * 20);
+  S.kills = 0;
+  // Постоянные улучшения игрока влияют на каждую новую попытку.
   S.crowd = startCount + Math.min(24, level * 2);
   S.maxCrowd = S.crowd;
   S.elapsed = 0;
@@ -124,7 +127,7 @@ function spawnBlue(x) {
     x,
     y: H - 85,
     team: "blue",
-    speed: 7.5,
+    speed: 7.5 + Math.max(0, (S.user?.damage || 1) - 1) * 0.35,
     passed: new Set(),
   });
 }
@@ -165,10 +168,11 @@ function lose(reason) {
 
 async function finish(winFlag) {
   try {
-    const r = await api("/api/run/finish", { win: winFlag, level: S.level });
+    const r = await api("/api/run/finish", { win: winFlag, kills: S.kills, survived: Math.floor(S.elapsed / 1000) });
     S.user = r.user;
     S.coins = r.user.coins;
     S.reward = r.reward;
+    S.ratingGain = r.rating_gain || 0;
   } catch (e) {
     console.error(e);
   }
@@ -203,7 +207,8 @@ function update(dt) {
   S.elapsed += dt;
 
   // Стрельба ТОЛЬКО пока палец зажат
-  if (S.dragging && S.crowd > 0 && S.elapsed - S.lastShot > 130) {
+  const fireDelay = Math.max(70, 130 - Math.max(0, (S.user?.fire_rate || 1) - 1) * 8);
+  if (S.dragging && S.crowd > 0 && S.elapsed - S.lastShot > fireDelay) {
     S.lastShot = S.elapsed;
     S.crowd -= 1;
     spawnBlue(S.cannonX);
@@ -312,6 +317,7 @@ function update(dt) {
           if (dx * dx + dy * dy < 26 * 26) {
             a.dead = true;
             b.dead = true;
+            S.kills += 1;
             collided = true;
             break;
           }
@@ -422,26 +428,39 @@ function draw() {
     ctx.fillText("Стрельба идёт, пока держишь палец", W / 2, H / 2 + 50);
   }
 
-  // Победа / поражение
+  // Экран результата и выбор постоянного улучшения.
   if (S.state === "win" || S.state === "lose") {
-    ctx.fillStyle = "rgba(0,0,0,0.65)";
+    ctx.fillStyle = "rgba(3,8,19,0.84)";
     ctx.fillRect(0, 0, W, H);
-    ctx.fillStyle = "#fff";
-    ctx.font = "bold 42px system-ui";
-    ctx.fillText(
-      S.state === "win" ? `ПОБЕДА! +${S.reward} 🪙` : "ПОРАЖЕНИЕ",
-      W / 2,
-      H / 2 - 20
-    );
-    ctx.font = "24px system-ui";
-    ctx.fillText(
-      S.state === "win" ? "Нажми, чтобы продолжить" : S.reason,
-      W / 2,
-      H / 2 + 30
-    );
-    if (S.state === "lose") {
-      ctx.fillText("Нажми, чтобы повторить", W / 2, H / 2 + 70);
+    const won = S.state === "win";
+    ctx.fillStyle = won ? "rgba(15,74,87,0.98)" : "rgba(83,27,48,0.98)";
+    drawRounded(38, H/2 - 235, W - 76, 470, 30); ctx.fill();
+    ctx.strokeStyle = won ? "rgba(83,232,205,0.7)" : "rgba(255,110,130,0.7)";
+    ctx.lineWidth = 2; drawRounded(38, H/2 - 235, W - 76, 470, 30); ctx.stroke();
+    ctx.fillStyle = "#fff"; ctx.font = "900 44px system-ui";
+    ctx.fillText(won ? "ПОБЕДА!" : "ПОРАЖЕНИЕ", W/2, H/2 - 176);
+    ctx.fillStyle = "#a9f5df"; ctx.font = "800 25px system-ui";
+    ctx.fillText("+" + S.reward + " МОНЕТ   •   +" + S.ratingGain + " РЕЙТИНГ", W/2, H/2 - 132);
+    ctx.fillStyle = "#fff"; ctx.font = "800 23px system-ui";
+    ctx.fillText("ВЫБЕРИ УЛУЧШЕНИЕ", W/2, H/2 - 82);
+    const cards = [
+      ["crowd", "БОЛЬШЕ БОЙЦОВ", "+3 к стартовой толпе", 70, H/2 - 58],
+      ["speed", "БЫСТРЕЕ ОГОНЬ", "−8 мс между выстрелами", 370, H/2 - 58],
+      ["cannon", "КРЕПЧЕ ПУШКА", "+20 к здоровью", 70, H/2 + 30],
+      ["damage", "СИЛЬНЕЕ БОЙЦЫ", "+0.35 к скорости", 370, H/2 + 30]
+    ];
+    for (const [key, title, desc, x, y] of cards) {
+      ctx.fillStyle = "rgba(255,255,255,0.12)";
+      drawRounded(x, y, 280, 72, 15); ctx.fill();
+      ctx.strokeStyle = "rgba(180,225,255,0.35)";
+      drawRounded(x, y, 280, 72, 15); ctx.stroke();
+      ctx.fillStyle = "#fff"; ctx.font = "800 17px system-ui";
+      ctx.fillText(title, x + 140, y + 27);
+      ctx.fillStyle = "#b9d8e9"; ctx.font = "14px system-ui";
+      ctx.fillText(desc, x + 140, y + 52);
     }
+    ctx.fillStyle = "#d9e8f7"; ctx.font = "18px system-ui";
+    ctx.fillText("Коснись карточки для покупки • любое другое место — дальше", W/2, H/2 + 145);
   }
 }
 
@@ -462,7 +481,25 @@ function setCannon(e) {
 canvas.addEventListener(
   "pointerdown",
   (e) => {
-    if (S.state === "ready") {
+    if (S.state === "win" || S.state === "lose") {
+      const x = ((e.clientX - canvas.getBoundingClientRect().left) / canvas.getBoundingClientRect().width) * W;
+      const y = ((e.clientY - canvas.getBoundingClientRect().top) / canvas.getBoundingClientRect().height) * H;
+      const choices = [
+        { key: "crowd", x: 70, y: H/2 - 112 },
+        { key: "speed", x: 370, y: H/2 - 112 },
+        { key: "cannon", x: 70, y: H/2 - 24 },
+        { key: "damage", x: 370, y: H/2 - 24 }
+      ];
+      const chosen = choices.find(c => x >= c.x && x <= c.x + 280 && y >= c.y && y <= c.y + 72);
+      if (chosen) {
+        api("/api/upgrade", { choice: chosen.key }).then(r => {
+          S.user = r.user; S.coins = r.user.coins;
+        }).catch(err => console.warn("Upgrade:", err));
+      }
+      const nextLevel = S.state === "win" ? S.level + 1 : S.level;
+      reset(nextLevel, S.user?.start_count || 15);
+      S.state = "ready";
+    } else if (S.state === "ready") {
       S.state = "playing";
       S.dragging = true;
     } else if (S.state === "win") {
