@@ -662,8 +662,8 @@ function drawCannon(t) {
 }
 function drawHud() {
   panel(20,178,178,76,18);
-  panel(535,42,150,50,14,"rgba(7,19,34,.88)","rgba(255,215,105,.35)");
-  text("🪙 "+(S.user?.coins||0),610,67,18,"#ffe39b",900);
+  panel(20,42,150,50,14,"rgba(7,19,34,.88)","rgba(255,215,105,.35)");
+  text("🪙 "+(S.user?.coins||0),95,67,18,"#ffe39b",900);
   text("ВРАЖЕСКАЯ БАЗА",109,199,13,"#b8d7e5",800);
   text(S.bossPhase?"РАЗРУШЕНА":Math.ceil(S.baseHP)+" / "+S.baseMaxHP,109,225,S.bossPhase?16:22,"#fff",900);
   if(!S.bossPhase)bar(36,240,146,5,S.baseHP/S.baseMaxHP,"#4be0bc");
@@ -799,7 +799,7 @@ function drawOverlay() {
     text("РЕЙТИНГ +"+S.ratingGain,360,566,15,"#9be9ff",900);
     if(S.reward>0)text("БОНУС БОССА +"+S.reward,360,592,15,"#ffe09b",900);
     text("МОНЕТЫ +"+S.coinReward,360,610,14,"#ffe39b",900);
-    text("ВЫБЕРИ ОДНО УСИЛЕНИЕ ДЛЯ СЛЕДУЮЩЕГО ЭТАПА",360,620,13,"#fff",900);
+    text("ВЫБЕРИ ОДНО УСИЛЕНИЕ ДЛЯ СЛЕДУЮЩЕГО ЭТАПА",360,638,13,"#fff",900);
     const fireLevel=Math.max(1,S.user?.fire_rate||1);
     const fireNow=1000/fireDelayFor(fireLevel);
     const fireNext=1000/fireDelayFor(fireLevel+1);
@@ -808,9 +808,9 @@ function drawOverlay() {
     const damageLevel=Math.max(1,S.user?.damage||1);
     const damageNow=1+(damageLevel-1)*.25;
     const cards=[
-      {key:"speed",x:62,y:650,title:"СКОРОСТЬ ОГНЯ",desc:`Выстр./сек: ${fireNow.toFixed(1)} → ${fireNext.toFixed(1)}`},
-      {key:"cannon",x:370,y:650,title:"БРОНЯ БАЗЫ",desc:`Прочность: ${cannonNow} → ${cannonNow+400} HP`},
-      {key:"damage",x:216,y:762,title:"УРОН БОЙЦОВ",desc:`Множитель: ×${damageNow.toFixed(2)} → ×${(damageNow+.25).toFixed(2)}`}
+      {key:"speed",x:62,y:660,title:"СКОРОСТЬ ОГНЯ",desc:`Выстр./сек: ${fireNow.toFixed(1)} → ${fireNext.toFixed(1)}`},
+      {key:"cannon",x:370,y:660,title:"БРОНЯ БАЗЫ",desc:`Прочность: ${cannonNow} → ${cannonNow+400} HP`},
+      {key:"damage",x:216,y:772,title:"УРОН БОЙЦОВ",desc:`Множитель: ×${damageNow.toFixed(2)} → ×${(damageNow+.25).toFixed(2)}`}
     ];
     for(const c of cards){
       const chosen=S.selectedUpgrade===c.key;
@@ -934,7 +934,7 @@ canvas.addEventListener("pointerdown",async e=>{
   }
   if(S.state==="win"){
     if(S.upgradeBusy)return;
-    const cards=[{key:"speed",x:62,y:650},{key:"cannon",x:370,y:650},{key:"damage",x:216,y:762}];
+    const cards=[{key:"speed",x:62,y:660},{key:"cannon",x:370,y:660},{key:"damage",x:216,y:772}];
     const chosen=cards.find(v=>hit(p.x,p.y,v));
     if(chosen){
       // If the server committed a choice but the response was lost, only retry that same choice.
