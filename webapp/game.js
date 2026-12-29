@@ -25,6 +25,7 @@ const S = {
   dragging: false, runStarting: false, finishPending: false, menuSelection: 0,
   finishError: "", upgradeBusy: false, upgradeError: "",
   nextGateId: 1, lastFrame: performance.now(), shake: 0,
+  spawnIndex: 0, nextRangedAt: 0,
   toast: "", toastUntil: 0
 };
 const API = location.origin;
@@ -87,27 +88,33 @@ function makeGate(x,y,type,extra={}) {
 }
 function gateType() {
   const r = Math.random();
-  if (S.level < 3) return r < .78 ? "x2" : "div2";
-  if (r < .34) return "x2";
-  if (r < .63) return "x3";
-  return "div2";
+  if (S.level < 3) return r < .68 ? "x2" : r < .88 ? "x3" : "div2";
+  if (r < .28) return "x2";
+  if (r < .49) return "x3";
+  if (r < .61) return "div2";
+  if (r < .75) return "damage";
+  if (r < .88) return "shield";
+  return "speed";
+}
+function tacticalGateType() {
+  if (S.level < 3) return gateType();
+  const pool = S.level < 6 ? ["damage","shield"] : ["damage","shield","speed"];
+  return pool[Math.floor(Math.random()*pool.length)];
 }
 function makeGates() {
   const result = [];
-  [390,650,910,1170].forEach((y,index) => {
-    const leftX=rand(185,270), rightX=rand(450,535);
-    const left=makeGate(leftX,y), right=makeGate(rightX,y);
-    const rewardOnLeft=(index+S.level)%2===0;
-    const reward=S.level>=4 && Math.random()<.38 ? "x3" : "x2";
-    (rewardOnLeft?left:right).type=reward;
-    (rewardOnLeft?right:left).type="div2";
+  [470,745,1020].forEach((y,index) => {
+    const left=makeGate(rand(190,265),y);
+    const right=makeGate(rand(455,530),y);
+    const mathGate=gateType(), tacticalGate=tacticalGateType();
+    if ((index+S.level)%2===0) { left.type=mathGate; right.type=tacticalGate; }
+    else { left.type=tacticalGate; right.type=mathGate; }
     result.push(left,right);
   });
-  // Rare moving bonus gate: it crosses the arena, so the player must track it.
-  if(Math.random()<.38) {
-    const y=[520,780,1040][Math.floor(Math.random()*3)];
-    result.push(makeGate(360,y,Math.random()<.72?"x5":"x10",{
-      w:148,moving:true,baseX:360,amplitude:190,moveRate:rand(.00075,.00115),phase:rand(0,6.28)
+  if(S.level>=5 && Math.random()<.24) {
+    const y=[600,875][Math.floor(Math.random()*2)];
+    result.push(makeGate(360,y,Math.random()<.78?"x5":"x10",{
+      w:142,moving:true,baseX:360,amplitude:175,moveRate:rand(.0007,.001),phase:rand(0,6.28)
     }));
   }
   return result;
@@ -116,6 +123,7 @@ function reset(level) {
   S.level = Math.max(1, level || 1);
   S.mobs.length = 0; S.particles.length = 0; S.gates = makeGates();
   S.elapsed = 0; S.lastShot = 0; S.lastWave = 0; S.kills = 0;
+  S.spawnIndex = 0; S.nextRangedAt = 0;
   S.baseMaxHP = 520 + S.level * 55; S.baseHP = S.baseMaxHP;
   S.cannonMaxHP = 220 + Math.max(0,((S.user?.cannon_hp || 1)-1)*30);
   S.cannonHP = S.cannonMaxHP;
@@ -132,15 +140,33 @@ function particle(x,y,color,n=8,power=3) {
   }
 }
 function spawnBlue(x) {
-  S.mobs.push({x:clamp(x,42,W-42),y:H-175,prevY:H-175,team:"blue",speed:rand(6.7,8.2),hp:1,damage:1+Math.max(0,(S.user?.damage||1)-1)*.25,passed:new Set(),phase:rand(0,6)});
+  const cycle=["assault","assault","marksman","assault","heavy"];
+  const kind=cycle[S.spawnIndex++%cycle.length];
+  const power=1+Math.max(0,(S.user?.damage||1)-1)*.25;
+  const unit={
+    x:clamp(x,42,W-42),y:H-175,prevY:H-175,team:"blue",kind,
+    speed:rand(6.7,8.2)*(kind==="heavy"?.78:kind==="marksman"?.94:1),
+    hp:kind==="heavy"?3:kind==="marksman"?1:2,
+    maxHp:kind==="heavy"?3:kind==="marksman"?1:2,
+    damage:power*(kind==="heavy"?1.55:kind==="marksman"?.8:1),
+    range:kind==="marksman"?142:0,nextShot:0,shield:0,
+    passed:new Set(),phase:rand(0,6)
+  };
+  S.mobs.push(unit);
 }
 function spawnRed() {
   const alive = S.mobs.filter(m=>m.team==="red").length;
   const count = Math.min(4,1+Math.floor((S.level-1)/5));
   const speed = Math.min(4.2,2.1+S.level*.055);
   for(let i=0;i<count && alive+i<34 && S.mobs.length<560;i++){
-    const r=Math.random(), kind=r<.17?"tank":r<.4?"runner":"soldier";
-    S.mobs.push({x:rand(70,W-70),y:150,prevY:150,team:"red",kind,hp:kind==="tank"?3:1,speed:kind==="runner"?speed*1.35:kind==="tank"?speed*.72:speed,phase:rand(0,6)});
+    const r=Math.random(), kind=r<.19?"tank":r<.43?"runner":"soldier";
+    S.mobs.push({
+      x:rand(70,W-70),y:150,prevY:150,team:"red",kind,
+      hp:kind==="tank"?4:1,maxHp:kind==="tank"?4:1,
+      damage:kind==="tank"?2.2:kind==="runner"?1.25:1,
+      speed:kind==="runner"?speed*1.35:kind==="tank"?speed*.72:speed,
+      phase:rand(0,6)
+    });
   }
 }
 async function startRun() {
@@ -215,13 +241,21 @@ function update(dt) {
               const spread=(n-(extra-1)/2)*7;
               born.push({...m,x:clamp(m.x+spread+rand(-3,3),28,W-28),passed:new Set(m.passed)});
             }
-          } else { g.count++; if(g.count%2===0) m.dead=true; }
+          } else if(g.type==="div2") {
+            g.count++; if(g.count%2===0) m.dead=true;
+          } else if(g.type==="damage") {
+            m.damage*=1.6; m.buff="УРОН";
+          } else if(g.type==="shield") {
+            m.shield=Math.min(3,(m.shield||0)+2); m.buff="ЩИТ";
+          } else if(g.type==="speed") {
+            m.speed*=1.28; m.buff="СКОРОСТЬ";
+          }
         }
       }
-      if(m.y<145){m.dead=true;S.baseHP-=2*(m.damage||1);particle(m.x,150,"#4ee5c1",5,2);if(S.baseHP<=0){endRun(true);return;}}
+      if(m.y<145){m.dead=true;S.baseHP-=3*(m.damage||1);particle(m.x,150,"#4ee5c1",5,2);if(S.baseHP<=0){endRun(true);return;}}
     } else {
       m.y+=m.speed*k;
-      if(m.y>H-168){m.dead=true;S.cannonHP-=m.kind==="tank"?16:9;S.shake=8;particle(m.x,H-165,"#ff5876",12,4);if(S.cannonHP<=0){endRun(false,"Оборона прорвана");return;}}
+      if(m.y>H-168){m.dead=true;S.cannonHP-=m.damage?m.damage*8:(m.kind==="tank"?18:10);S.shake=8;particle(m.x,H-165,"#ff5876",12,4);if(S.cannonHP<=0){endRun(false,"Оборона прорвана");return;}}
     }
     m.phase+=.09*k;
   }
@@ -239,14 +273,34 @@ function update(dt) {
         const dx=a.x-b.x,dy=a.y-b.y;
         if(dx*dx+dy*dy<30*30){
           const blue=a.team==="blue"?a:b, red=a.team==="red"?a:b;
-          blue.dead=true; red.hp-=(blue.damage||1);
+          red.hp-=(blue.damage||1);
+          if((blue.shield||0)>0) blue.shield--;
+          else blue.hp-=(red.damage||1);
           particle((a.x+b.x)/2,(a.y+b.y)/2,"#ffd27a",3,1.8);
           if(red.hp<=0){red.dead=true;S.kills++;particle(red.x,red.y,"#ff7187",7,2.8);}
+          if(blue.hp<=0){blue.dead=true;particle(blue.x,blue.y,"#54dcff",4,1.8);}
           hit=true;break;
         }
       }
     }
     if(!a.dead){const key=cx+":"+cy;if(!grid.has(key))grid.set(key,[]);grid.get(key).push(a);}
+  }
+  if(S.elapsed>=S.nextRangedAt){
+    S.nextRangedAt=S.elapsed+360;
+    const reds=S.mobs.filter(m=>m.team==="red"&&!m.dead);
+    for(const unit of S.mobs){
+      if(unit.dead||unit.team!=="blue"||unit.kind!=="marksman") continue;
+      let target=null,best=unit.range*unit.range;
+      for(const enemy of reds){
+        const dx=enemy.x-unit.x,dy=enemy.y-unit.y,d=dx*dx+dy*dy;
+        if(d<best){best=d;target=enemy;}
+      }
+      if(target){
+        target.hp-=unit.damage;
+        particle((unit.x+target.x)/2,(unit.y+target.y)/2,"#ffe28b",2,1.4);
+        if(target.hp<=0&&!target.dead){target.dead=true;S.kills++;particle(target.x,target.y,"#ff7187",7,2.8);}
+      }
+    }
   }
   S.mobs=S.mobs.filter(m=>!m.dead);
   S.crowd=S.mobs.filter(m=>m.team==="blue"&&!m.dead).length;
@@ -283,13 +337,13 @@ function drawFortress(t) {
   rounded(190,34,340,112,26);ctx.fillStyle=g;ctx.fill();
   ctx.shadowBlur=0;ctx.fillStyle="rgba(255,255,255,.12)";
   for(let x=220;x<510;x+=58){rounded(x,18,34,32,8);ctx.fill();}
-  text("КРЕПОСТЬ",360,82,27,"#fff",900);
-  text("ЦЕЛЬ АТАКИ",360,119,13,"#ffd9df",800);
+  text("ВРАЖЕСКАЯ БАЗА",360,82,27,"#fff",900);
+  text("ЦЕЛЬ ШТУРМА",360,119,13,"#ffd9df",800);
   bar(220,154,280,9,S.baseHP/S.baseMaxHP,"#52e3bd");
   ctx.restore();
 }
 function drawGate(g,t) {
-  const good=g.type!=="div2", color=good?"#51e1ff":"#ff7188";
+  const good=g.type!=="div2", color=g.type==="div2"?"#ff7188":g.type==="shield"?"#7dffbd":g.type==="damage"?"#ffbd68":g.type==="speed"?"#c79aff":"#51e1ff";
   ctx.save();
   ctx.translate(g.x,g.y);
   ctx.shadowColor=color;ctx.shadowBlur=22+Math.sin(g.pulse)*4;
@@ -299,12 +353,14 @@ function drawGate(g,t) {
   rounded(-g.w/2,-36,g.w,72,17);ctx.fillStyle=grad;ctx.fill();
   ctx.shadowBlur=0;ctx.lineWidth=3;ctx.strokeStyle=color;ctx.stroke();
   rounded(-g.w/2+10,-25,g.w-20,7,4);ctx.fillStyle="rgba(255,255,255,.16)";ctx.fill();
-  text(g.type==="x2"?"× 2":g.type==="x3"?"× 3":g.type==="x5"?"× 5":g.type==="x10"?"× 10":"÷ 2",0,-1,35,"#fff",900);
-  text(g.type==="div2"?"РИСК":g.moving?"РЕДКИЙ БОНУС":"УСИЛЕНИЕ",0,23,11,good?"#baf4ff":"#ffd0da",800);
+  const symbols={x2:"× 2",x3:"× 3",x5:"× 5",x10:"× 10",div2:"÷ 2",damage:"⚔",shield:"◇",speed:"»"};
+  const labels={x2:"ЕЩЁ БОЙЦЫ",x3:"ЕЩЁ БОЙЦЫ",x5:"РЕДКИЙ БОНУС",x10:"РЕДКИЙ БОНУС",div2:"ПОТЕРЯ БОЙЦОВ",damage:"УСИЛЕНИЕ УРОНА",shield:"ЩИТ ОТРЯДА",speed:"УСКОРЕНИЕ"};
+  text(symbols[g.type]||"★",0,-1,35,"#fff",900);
+  text(labels[g.type]||(g.moving?"РЕДКИЙ БОНУС":"УСИЛЕНИЕ"),0,23,10,good?"#baf4ff":"#ffd0da",800);
   ctx.restore();
 }
 function drawUnit(m,t) {
-  const blue=m.team==="blue", color=blue?"#48d9ff":m.kind==="tank"?"#ffb35d":m.kind==="runner"?"#ff6a9c":"#ff6679";
+  const blue=m.team==="blue", color=blue?(m.kind==="heavy"?"#ffcf72":m.kind==="marksman"?"#b99aff":"#48d9ff"):m.kind==="tank"?"#ffb35d":m.kind==="runner"?"#ff6a9c":"#ff6679";
   const bob=Math.sin(m.phase)*3;
   ctx.save();ctx.translate(m.x,m.y+bob);
   ctx.shadowColor=color;ctx.shadowBlur=14;
@@ -312,10 +368,15 @@ function drawUnit(m,t) {
   ctx.beginPath();ctx.ellipse(0,13,16,8,0,0,Math.PI*2);ctx.fill();
   const body=ctx.createLinearGradient(-10,-13,10,14);
   body.addColorStop(0,"#fff");body.addColorStop(.28,blue?"#a8f3ff":"#ffd0d0");body.addColorStop(1,color);
-  ctx.fillStyle=body;ctx.beginPath();ctx.arc(0,0,m.kind==="tank"?15:12,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle=body;ctx.beginPath();
+  if(m.kind==="heavy"||m.kind==="tank") ctx.roundRect(-14,-14,28,28,7);
+  else ctx.arc(0,0,m.kind==="marksman"?11:12,0,Math.PI*2);
+  ctx.fill();
   ctx.shadowBlur=0;ctx.lineWidth=2;ctx.strokeStyle="rgba(255,255,255,.75)";ctx.stroke();
   ctx.fillStyle="#142a3a";ctx.beginPath();ctx.arc(-4,-2,2,0,Math.PI*2);ctx.arc(4,-2,2,0,Math.PI*2);ctx.fill();
-  if(!blue&&m.hp>1){rounded(-12,-23,24,5,3);ctx.fillStyle="rgba(0,0,0,.4)";ctx.fill();rounded(-12,-23,24*(m.hp/3),5,3);ctx.fillStyle="#ffe19b";ctx.fill();}
+  if(blue&&m.kind==="marksman"){ctx.strokeStyle="#fff";ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(-9,-12);ctx.lineTo(9,-12);ctx.stroke();}
+  if(blue&&(m.shield||0)>0){ctx.strokeStyle="rgba(125,255,205,.9)";ctx.lineWidth=2;ctx.beginPath();ctx.arc(0,0,19,0,Math.PI*2);ctx.stroke();}
+  if(m.hp>1){rounded(-12,-23,24,5,3);ctx.fillStyle="rgba(0,0,0,.4)";ctx.fill();rounded(-12,-23,24*(m.hp/(m.maxHp||3)),5,3);ctx.fillStyle=blue?"#8ff5d0":"#ffe19b";ctx.fill();}
   ctx.restore();
 }
 function drawCannon(t) {
@@ -332,13 +393,13 @@ function drawCannon(t) {
   ctx.restore();
 }
 function drawHud() {
-  panel(20,178,178,76,18);text("КРЕПОСТЬ",109,199,13,"#b8d7e5",800);text(Math.ceil(S.baseHP)+" / "+S.baseMaxHP,109,225,22,"#fff",900);bar(36,240,146,5,S.baseHP/S.baseMaxHP,"#4be0bc");
-  panel(522,178,178,76,18);text("ОРУДИЕ",611,199,13,"#b8d7e5",800);text(Math.ceil(S.cannonHP)+" / "+S.cannonMaxHP,611,225,22,"#fff",900);bar(538,240,146,5,S.cannonHP/S.cannonMaxHP,"#4bd9ff");
+  panel(20,178,178,76,18);text("ВРАЖЕСКАЯ БАЗА",109,199,13,"#b8d7e5",800);text(Math.ceil(S.baseHP)+" / "+S.baseMaxHP,109,225,22,"#fff",900);bar(36,240,146,5,S.baseHP/S.baseMaxHP,"#4be0bc");
+  panel(522,178,178,76,18);text("НАША КРЕПОСТЬ",611,199,13,"#b8d7e5",800);text(Math.ceil(S.cannonHP)+" / "+S.cannonMaxHP,611,225,22,"#fff",900);bar(538,240,146,5,S.cannonHP/S.cannonMaxHP,"#4bd9ff");
   panel(220,174,280,50,16,"rgba(7,19,34,.9)","rgba(123,209,235,.25)");
   text("ЭТАП "+S.level,360,199,17,"#fff",900);
   panel(24,270,672,56,16,"rgba(7,19,34,.72)","rgba(123,209,235,.13)");
   text("◈ "+S.coins,112,298,19,"#ffd783",900);
-  text("РЕЙТИНГ  "+S.rating,360,298,16,"#bfeeff",800);
+  text("БОЙЦЫ  "+S.mobs.filter(m=>m.team==="blue").length,360,298,16,"#bfeeff",800);
   text("УБИЙСТВА  "+S.kills,600,298,16,"#ff9aaa",800);
   if(S.state==="playing") {
     panel(612,42,76,54,14,"rgba(7,19,34,.9)","rgba(123,209,235,.35)");
