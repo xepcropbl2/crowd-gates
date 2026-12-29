@@ -29,7 +29,7 @@ WEBAPP_URL = (
     or "https://example.com/"
 ).rstrip("/") + "/"
 
-DB_PATH = "game.db"
+DB_PATH = os.environ.get("DB_PATH", "game.db")
 
 app = FastAPI()
 app.add_middleware(
