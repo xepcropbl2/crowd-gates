@@ -13,7 +13,7 @@ class BossProgressionTests(unittest.TestCase):
         self.assertIn("attackReach=b.type===\"hunter\"?185:150", game)
         self.assertIn("b.recoverUntil=S.elapsed+900", game)
 
-    def test_boss_time_to_defeat_stays_inside_bonus_round_at_milestones(self):
+    def test_boss_time_to_defeat_stays_inside_bonus_round_at_every_level(self):
         for level in range(2, 101):
             base_hp = 1600 + level * 40 + math.pow(level, 1.15) * 7
             hp = base_hp * 1.12  # toughest boss: Crusher
@@ -25,9 +25,9 @@ class BossProgressionTests(unittest.TestCase):
                     damage_scale = max(1, min(3.2, progression_scale * upgrade_scale))
                     dps = base_dps * damage_scale
                     seconds = hp / dps
-                with self.subTest(level=level, attackers=attackers, average_damage=average_damage):
-                    self.assertLess(seconds, 60)
-                    self.assertGreater(seconds, 5)
+                    with self.subTest(level=level, attackers=attackers, average_damage=average_damage):
+                        self.assertLess(seconds, 60)
+                        self.assertGreater(seconds, 5)
 
 
 if __name__ == "__main__":
