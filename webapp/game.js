@@ -613,7 +613,7 @@ function drawOverlay() {
     const damageNow=1+(damageLevel-1)*.25;
     const cards=[
       {key:"speed",x:62,y:650,title:"СКОРОСТЬ ОГНЯ",desc:`В секунду: ${fireNow.toFixed(1)} → ${fireNext.toFixed(1)} выстр.`},
-      {key:"cannon",x:370,y:650,title:"БРОНЯ БАЗЫ",desc:`Прочность: ${cannonNow} → ${cannonNow+20} HP`},
+      {key:"cannon",x:370,y:650,title:"БРОНЯ БАЗЫ",desc:`Прочность: ${cannonNow} → ${cannonNow+400} HP`},
       {key:"damage",x:216,y:762,title:"УРОН БОЙЦОВ",desc:`Множитель: ×${damageNow.toFixed(2)} → ×${(damageNow+.25).toFixed(2)}`}
     ];
     for(const c of cards){
