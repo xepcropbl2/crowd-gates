@@ -19,6 +19,7 @@ on:
       - boss-after-victory
       - boss-round-combat-fix
       - boss-guaranteed-defeat-summary
+      - remove-coins-stage-upgrades
   pull_request:
     branches:
       - main
