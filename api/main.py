@@ -160,6 +160,8 @@ async def db_init():
         session_columns = {row[1] for row in await cur.fetchall()}
         if "upgrade_choice" not in session_columns:
             await db.execute("ALTER TABLE run_sessions ADD COLUMN upgrade_choice TEXT")
+        if "boss_reward_choice" not in session_columns:
+            await db.execute("ALTER TABLE run_sessions ADD COLUMN boss_reward_choice TEXT")
         cur = await db.execute("PRAGMA table_info(users)")
         columns = {row[1] for row in await cur.fetchall()}
         for name, definition in [
@@ -175,6 +177,8 @@ async def db_init():
             ("current_streak", "INTEGER DEFAULT 0"),
             ("best_streak", "INTEGER DEFAULT 0"),
             ("bosses_defeated", "INTEGER DEFAULT 0"),
+            ("boss_buff_type", "TEXT"),
+            ("boss_buff_until_level", "INTEGER DEFAULT 0"),
             ("registered_at", "TEXT"),
         ]:
             if name not in columns:
@@ -521,6 +525,10 @@ async def run_finish(payload: dict, u: dict = Depends(verify)):
     choice = payload.get("upgrade_choice")
     if choice is not None and (not payload["win"] or choice not in choices):
         raise HTTPException(400, "invalid upgrade choice")
+    boss_choices = {"overdrive", "aegis", "heavy"}
+    boss_choice = payload.get("boss_reward_choice")
+    if boss_choice is not None and (not payload["win"] or payload.get("boss_defeated") is not True or boss_choice not in boss_choices):
+        raise HTTPException(400, "invalid boss reward choice")
 
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
@@ -598,9 +606,9 @@ async def run_finish(payload: dict, u: dict = Depends(verify)):
             boss_defeated=boss_defeated,
         )
         await db.execute(
-            "UPDATE run_sessions SET status='finished', finished_at=?, reward=?, rating_gain=?, upgrade_choice=? "
+            "UPDATE run_sessions SET status='finished', finished_at=?, reward=?, rating_gain=?, upgrade_choice=?, boss_reward_choice=? "
             "WHERE run_id=? AND status='active'",
-            (now, reward, rating_gain, choice, run_id),
+            (now, reward, rating_gain, choice, boss_choice, run_id),
         )
         await db.execute("UPDATE users SET coins=0 WHERE telegram_id=?", (u["id"],))
         if payload["win"]:
@@ -614,6 +622,8 @@ async def run_finish(payload: dict, u: dict = Depends(verify)):
             if choice:
                 column, increment = choices[choice]
                 await db.execute(f"UPDATE users SET {column}={column}+? WHERE telegram_id=?", (increment, u["id"]))
+            if boss_choice:
+                await db.execute("UPDATE users SET boss_buff_type=?, boss_buff_until_level=? WHERE telegram_id=?", (boss_choice, level+2, u["id"]))
         else:
             await db.execute(
                 "UPDATE users SET level=1, losses=losses+1, total_runs=total_runs+1, "

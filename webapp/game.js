@@ -25,6 +25,7 @@ const S = {
   kills: 0, reward: 0, ratingGain: 0, runId: null,
   dragging: false, runStarting: false, finishPending: false, menuSelection: 0,
   finishError: "", upgradeBusy: false, upgradeError: "", selectedUpgrade: null, pendingUpgradeChoice: null,
+  bossRewardChoice: null,
   nextGateId: 1, lastFrame: performance.now(), shake: 0,
   spawnIndex: 0, nextRangedAt: 0, enemyWaveIndex: 0,
   toast: "", toastUntil: 0, boss: null, bossEligible: false, bossSpawned: false, bossDefeated: false, bossPhase: false, eliteBuff: null
@@ -130,6 +131,7 @@ function reset(level) {
   S.reserve = Infinity; // Unlimited stream; holding the screen controls production.
   S.crowd = 0; S.reward = 0; S.ratingGain = 0;
   S.runId = null; S.runStarting = false; S.finishPending = false;
+  S.bossRewardChoice=null;
   S.finishError = ""; S.upgradeBusy = false; S.upgradeError = ""; S.selectedUpgrade=null; S.pendingUpgradeChoice=null;
   S.dragging = false; S.shake = 0; S.state = "menu";
 }
@@ -197,8 +199,9 @@ async function finish(win) {
   if(S.finishPending || !S.runId) return;
   S.finishPending=true; S.finishError="";
   try {
-    const r=await api("/api/run/finish",{run_id:S.runId,win,kills:S.kills,boss_defeated:!!S.bossDefeated});
-    S.user=r.user; S.rating=r.user.rating||0;S.reward=r.reward||0;S.ratingGain=r.rating_gain||0;
+    const r=await api("/api/run/finish",{run_id:S.runId,win,kills:S.kills,boss_defeated:!!S.bossDefeated,boss_reward_choice:S.bossRewardChoice});
+    S.user=r.user; S.rating=r.user.rating||0;
+    S.eliteBuff=r.user.boss_buff_type?{type:r.user.boss_buff_type,throughLevel:r.user.boss_buff_until_level||0}:null;S.reward=r.reward||0;S.ratingGain=r.rating_gain||0;
     if(win&&S.pendingUpgradeChoice){const choice=S.pendingUpgradeChoice;S.finishPending=false;await applyUpgrade(choice);}
   } catch(e) {
     const detail=String(e?.message||"неизвестная ошибка").slice(0,90);
@@ -234,8 +237,9 @@ async function applyUpgrade(choice){
   if(S.upgradeBusy||!choice)return;
   S.upgradeBusy=true;S.finishPending=true;S.upgradeError="";S.pendingUpgradeChoice=choice;
   try{
-    const r=await api("/api/run/finish",{run_id:S.runId,win:true,kills:S.kills,boss_defeated:!!S.bossDefeated,upgrade_choice:choice});
+    const r=await api("/api/run/finish",{run_id:S.runId,win:true,kills:S.kills,boss_defeated:!!S.bossDefeated,boss_reward_choice:S.bossRewardChoice,upgrade_choice:choice});
     S.user=r.user;S.rating=r.user.rating||0;S.reward=r.reward||0;S.ratingGain=r.rating_gain||0;
+    S.eliteBuff=r.user.boss_buff_type?{type:r.user.boss_buff_type,throughLevel:r.user.boss_buff_until_level||0}:null;
     S.selectedUpgrade=null;S.pendingUpgradeChoice=null;S.finishError="";S.finishPending=false;
     clearPausedGame();reset(r.user.level||S.level+1);S.state="ready";startRun();
   }catch(err){
@@ -484,8 +488,8 @@ function update(dt) {
     }
     if(b.hp<=0){
       S.bossDefeated=true;S.mobs=[];S.bossProjectiles.length=0;
-      S.toast="БОСС ПОВЕРЖЕН! БОНУС НАЧИСЛЕН";S.toastUntil=performance.now()+2200;
-      completeStage(true);return;
+      S.toast="БОСС ПОВЕРЖЕН! ВЫБЕРИ НАГРАДУ";S.toastUntil=performance.now()+2200;
+      S.state="bossReward";S.dragging=false;return;
     }
   }
   if(S.elapsed>=S.nextRangedAt){
@@ -710,6 +714,27 @@ function drawOverlay() {
     panel(112,920,496,66,18,"#087e9d","#4fe6ff");
     text(S.finishError?"ПОВТОРИТЬ СОХРАНЕНИЕ":"НАЧАТЬ ЗАНОВО",360,953, S.finishError?18:21,"#fff",900);
   }
+  if(S.state==="bossReward"){
+    ctx.fillStyle="rgba(2,8,16,.84)";ctx.fillRect(0,0,W,H);
+    panel(34,300,652,700,30,"rgba(19,31,66,.99)","rgba(123,181,255,.8)");
+    text("БОСС ПОВЕРЖЕН!",360,370,39,"#fff",950);
+    text("ТЫ ЗАСЛУЖИЛ ОСОБУЮ НАГРАДУ",360,420,17,"#b9dcff",850);
+    text("ВЫБЕРИ ОДИН БОНУС НА СЛЕДУЮЩИЕ 2 ЭТАПА",360,475,14,"#fff",850);
+    const rewards=[
+      {key:"overdrive",y:530,title:"ПЕРЕГРУЗКА",desc:"Отряд выпускается на 32% быстрее",detail:"Больше бойцов — сильнее натиск"},
+      {key:"aegis",y:660,title:"ЭГИДА",desc:"Каждый новый боец получает щит",detail:"Щит поглощает одно попадание"},
+      {key:"heavy",y:790,title:"ТЯЖЁЛЫЙ АВАНГАРД",desc:"Тяжёлые бойцы наносят +50% урона",detail:"Мощнее прорыв и бой с врагами"}
+    ];
+    for(const r of rewards){
+      const chosen=S.bossRewardChoice===r.key;
+      panel(70,r.y,580,108,18,chosen?"rgba(22,111,137,.55)":"rgba(255,255,255,.08)",chosen?"#5ceaff":"rgba(190,220,255,.28)");
+      text(r.title,360,r.y+27,18,chosen?"#8ff5ff":"#fff",950);
+      text(r.desc,360,r.y+57,14,"#d4e8f7",750);
+      text(r.detail,360,r.y+83,12,"#91b5cc",650);
+    }
+    panel(112,925,496,66,18,S.bossRewardChoice?"#087e9d":"rgba(255,255,255,.08)",S.bossRewardChoice?"#4fe6ff":"rgba(200,232,245,.25)");
+    text("ПОЛУЧИТЬ НАГРАДУ",360,958,20,S.bossRewardChoice?"#fff":"#91a8b8",900);
+  }
   if(S.state==="win"){
     ctx.fillStyle="rgba(2,8,16,.78)";ctx.fillRect(0,0,W,H);
     panel(34,340,652,660,30,"rgba(9,53,57,.98)","rgba(93,245,206,.7)");
@@ -828,6 +853,15 @@ canvas.addEventListener("pointerdown",async e=>{
     if(p.x>=90&&p.x<=630&&p.y>=910&&p.y<=995){
       if(S.finishError){await finish(false);if(S.finishError)return;}
       clearPausedGame();reset(1);S.state="ready";startRun();
+    }
+    return;
+  }
+  if(S.state==="bossReward"){
+    const rewards=[{key:"overdrive",y:530},{key:"aegis",y:660},{key:"heavy",y:790}];
+    const chosen=rewards.find(r=>p.x>=70&&p.x<=650&&p.y>=r.y&&p.y<=r.y+108);
+    if(chosen){S.bossRewardChoice=chosen.key;return;}
+    if(p.x>=90&&p.x<=630&&p.y>=915&&p.y<=1000&&S.bossRewardChoice){
+      completeStage(true);return;
     }
     return;
   }
