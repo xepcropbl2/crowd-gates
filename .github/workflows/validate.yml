@@ -11,6 +11,7 @@ on:
       - gate-one-pass-fix
       - continuous-tactical-gates
       - gate-upgrade-balance
+      - stats-bot-and-loss-reset
   pull_request:
     branches:
       - main

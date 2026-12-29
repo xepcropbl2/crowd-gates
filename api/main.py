@@ -14,8 +14,10 @@ from fastapi.staticfiles import StaticFiles
 
 from aiogram import Bot, Dispatcher
 from aiogram.filters import CommandStart
+from aiogram import F
 from aiogram.types import (
     Message,
+    CallbackQuery,
     Update,
     WebAppInfo,
     InlineKeyboardMarkup,
@@ -71,7 +73,15 @@ async def db_init():
             coins INTEGER DEFAULT 0,
             level INTEGER DEFAULT 1,
             power INTEGER DEFAULT 1,
-            start_count INTEGER DEFAULT 10
+            start_count INTEGER DEFAULT 10,
+            wins INTEGER DEFAULT 0,
+            losses INTEGER DEFAULT 0,
+            total_runs INTEGER DEFAULT 0,
+            total_kills INTEGER DEFAULT 0,
+            best_level INTEGER DEFAULT 1,
+            current_streak INTEGER DEFAULT 0,
+            best_streak INTEGER DEFAULT 0,
+            registered_at TEXT DEFAULT CURRENT_TIMESTAMP
         )
         """)
         await db.execute("""
@@ -103,9 +113,34 @@ async def db_init():
             ("cannon_hp", "INTEGER DEFAULT 1"),
             ("rating", "INTEGER DEFAULT 0"),
             ("damage", "INTEGER DEFAULT 1"),
+            ("wins", "INTEGER DEFAULT 0"),
+            ("losses", "INTEGER DEFAULT 0"),
+            ("total_runs", "INTEGER DEFAULT 0"),
+            ("total_kills", "INTEGER DEFAULT 0"),
+            ("best_level", "INTEGER DEFAULT 1"),
+            ("current_streak", "INTEGER DEFAULT 0"),
+            ("best_streak", "INTEGER DEFAULT 0"),
+            ("registered_at", "TEXT"),
         ]:
             if name not in columns:
                 await db.execute(f"ALTER TABLE users ADD COLUMN {name} {definition}")
+        cur = await db.execute("PRAGMA table_info(runs)")
+        run_columns = {row[1] for row in await cur.fetchall()}
+        for name, definition in [
+            ("kills", "INTEGER DEFAULT 0"),
+            ("rating_gain", "INTEGER DEFAULT 0"),
+        ]:
+            if name not in run_columns:
+                await db.execute(f"ALTER TABLE runs ADD COLUMN {name} {definition}")
+        await db.execute("""
+            UPDATE users SET
+                wins=(SELECT COUNT(*) FROM runs WHERE runs.telegram_id=users.telegram_id AND result='win'),
+                losses=(SELECT COUNT(*) FROM runs WHERE runs.telegram_id=users.telegram_id AND result='lose'),
+                total_runs=(SELECT COUNT(*) FROM runs WHERE runs.telegram_id=users.telegram_id),
+                total_kills=(SELECT COALESCE(SUM(kills),0) FROM runs WHERE runs.telegram_id=users.telegram_id),
+                best_level=MAX(best_level, COALESCE((SELECT MAX(level) FROM runs WHERE runs.telegram_id=users.telegram_id),1)),
+                registered_at=COALESCE(registered_at,CURRENT_TIMESTAMP)
+        """)
         await db.commit()
 
 
@@ -152,14 +187,137 @@ async def bump_level(tg_id: int):
         await db.commit()
 
 
+def main_menu_keyboard():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🎮 Играть", web_app=WebAppInfo(url=WEBAPP_URL))],
+        [InlineKeyboardButton(text="👤 Мой профиль", callback_data="profile"),
+         InlineKeyboardButton(text="🏆 Общий топ", callback_data="top_all")],
+        [InlineKeyboardButton(text="📅 Топ недели", callback_data="top_week"),
+         InlineKeyboardButton(text="👥 Игроки", callback_data="players")],
+        [InlineKeyboardButton(text="📊 Статистика игры", callback_data="game_stats")],
+    ])
+
+
 @dp.message(CommandStart())
 async def start(message: Message):
-    kb = InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text="🎮 Играть", web_app=WebAppInfo(url=WEBAPP_URL))]
-        ]
+    await message.answer(
+        "⚔️ <b>CROWD GATES</b>\nСобирай отряд, усиливай бойцов и пробивайся к вражеской базе.\n\nВыбери раздел:",
+        reply_markup=main_menu_keyboard(),
     )
-    await message.answer("Привет! Жми кнопку — и в бой.", reply_markup=kb)
+
+
+async def profile_text(tg_id: int) -> str:
+    user = await get_user(tg_id)
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT level,result,kills,reward,created_at FROM runs "
+            "WHERE telegram_id=? ORDER BY id DESC LIMIT 10", (tg_id,)
+        )
+        recent = await cur.fetchall()
+    name = ("@" + user["username"]) if user.get("username") else "Игрок"
+    history = "\n".join(
+        f"{'🟢' if r['result']=='win' else '🔴'} Этап {r['level']} · "
+        f"{'Победа' if r['result']=='win' else 'Поражение'} · {r['kills']} убийств"
+        for r in recent
+    ) or "Пока нет завершённых боёв."
+    return (
+        f"👤 <b>{name}</b>\n"
+        f"🏅 Рейтинг: <b>{user.get('rating',0)}</b> RP\n"
+        f"🎯 Текущий этап: <b>{user.get('level',1)}</b>\n"
+        f"⭐ Лучший этап: <b>{user.get('best_level',1)}</b>\n"
+        f"⚔️ Бои: <b>{user.get('total_runs',0)}</b> · "
+        f"Победы: <b>{user.get('wins',0)}</b> · Поражения: <b>{user.get('losses',0)}</b>\n"
+        f"💀 Убийства: <b>{user.get('total_kills',0)}</b>\n"
+        f"🔥 Серия побед: <b>{user.get('current_streak',0)}</b> "
+        f"(рекорд {user.get('best_streak',0)})\n"
+        f"🪙 Монеты: <b>{user.get('coins',0)}</b>\n"
+        f"📅 В игре с: <b>{(user.get('registered_at') or 'неизвестно')[:10]}</b>\n\n"
+        f"<b>Последние 10 боёв</b>\n{history}"
+    )
+
+
+async def leaderboard_text(weekly: bool = False) -> str:
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        if weekly:
+            cur = await db.execute(
+                "SELECT u.username, SUM(r.rating_gain) AS score, COUNT(*) AS games "
+                "FROM runs r JOIN users u ON u.telegram_id=r.telegram_id "
+                "WHERE r.created_at >= datetime('now','-7 days') "
+                "GROUP BY r.telegram_id ORDER BY score DESC, games DESC LIMIT 20"
+            )
+            title = "📅 <b>ТОП НЕДЕЛИ</b>"
+        else:
+            cur = await db.execute(
+                "SELECT username,rating AS score,total_runs AS games FROM users "
+                "ORDER BY rating DESC,level DESC LIMIT 20"
+            )
+            title = "🏆 <b>ОБЩИЙ ТОП</b>"
+        rows = await cur.fetchall()
+    if not rows:
+        return title + "\nПока нет результатов. Стань первым!"
+    lines = []
+    for i, row in enumerate(rows, 1):
+        label = ("@" + row["username"]) if row["username"] else "Игрок"
+        lines.append(f"{i}. {label} — <b>{row['score'] or 0} RP</b> · {row['games'] or 0} боёв")
+    return title + "\n" + "\n".join(lines)
+
+
+async def players_text() -> str:
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT username,level,rating,wins FROM users "
+            "WHERE total_runs>0 ORDER BY rating DESC,level DESC LIMIT 20"
+        )
+        rows = await cur.fetchall()
+    lines = [
+        f"{i}. {('@'+r['username']) if r['username'] else 'Игрок'} · "
+        f"этап {r['level']} · {r['rating']} RP · побед {r['wins']}"
+        for i, r in enumerate(rows, 1)
+    ]
+    return "👥 <b>ИГРОКИ CROWD GATES</b>\n" + ("\n".join(lines) if lines else "Пока игроков нет.")
+
+
+async def game_stats_text() -> str:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "SELECT COUNT(*), COALESCE(SUM(kills),0), "
+            "SUM(CASE WHEN result='win' THEN 1 ELSE 0 END), "
+            "SUM(CASE WHEN result='lose' THEN 1 ELSE 0 END) FROM runs"
+        )
+        games, kills, wins, losses = await cur.fetchone()
+        cur = await db.execute("SELECT COUNT(*) FROM users")
+        users = (await cur.fetchone())[0]
+    return (
+        "📊 <b>СТАТИСТИКА CROWD GATES</b>\n"
+        f"👥 Игроков: <b>{users}</b>\n"
+        f"⚔️ Завершённых боёв: <b>{games or 0}</b>\n"
+        f"🟢 Побед: <b>{wins or 0}</b>\n"
+        f"🔴 Поражений: <b>{losses or 0}</b>\n"
+        f"💀 Убийств: <b>{kills or 0}</b>"
+    )
+
+
+@dp.callback_query(F.data.in_({"profile","top_all","top_week","players","game_stats"}))
+async def menu_callback(callback: CallbackQuery):
+    try:
+        if callback.data == "profile":
+            answer = await profile_text(callback.from_user.id)
+        elif callback.data == "top_all":
+            answer = await leaderboard_text(False)
+        elif callback.data == "top_week":
+            answer = await leaderboard_text(True)
+        elif callback.data == "players":
+            answer = await players_text()
+        else:
+            answer = await game_stats_text()
+        await callback.message.edit_text(answer, reply_markup=main_menu_keyboard())
+    except Exception:
+        logger.exception("Bot menu callback failed")
+        await callback.message.answer("Не удалось загрузить раздел. Попробуй ещё раз.", reply_markup=main_menu_keyboard())
+    await callback.answer()
 
 
 def verify(x_init_data: str = Header(None, alias="X-Init-Data")) -> dict:
@@ -348,12 +506,21 @@ async def run_finish(payload: dict, u: dict = Depends(verify)):
         )
         if payload["win"]:
             await db.execute(
-                "UPDATE users SET level=level+1 WHERE telegram_id=?",
-                (u["id"],),
+                "UPDATE users SET level=level+1, wins=wins+1, total_runs=total_runs+1, "
+                "total_kills=total_kills+?, best_level=MAX(best_level,?), "
+                "current_streak=current_streak+1, "
+                "best_streak=MAX(best_streak,current_streak+1) WHERE telegram_id=?",
+                (kills, level, u["id"]),
+            )
+        else:
+            await db.execute(
+                "UPDATE users SET level=1, losses=losses+1, total_runs=total_runs+1, "
+                "total_kills=total_kills+?, best_level=MAX(best_level,?), current_streak=0 WHERE telegram_id=?",
+                (kills, level, u["id"]),
             )
         await db.execute(
-            "INSERT INTO runs(telegram_id,level,result,reward) VALUES(?,?,?,?)",
-            (u["id"], level, "win" if payload["win"] else "lose", reward),
+            "INSERT INTO runs(telegram_id,level,result,reward,kills,rating_gain) VALUES(?,?,?,?,?,?)",
+            (u["id"], level, "win" if payload["win"] else "lose", reward, kills, rating_gain),
         )
         await db.commit()
 
@@ -395,7 +562,7 @@ async def leaderboard():
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         cur = await db.execute(
-            "SELECT telegram_id, username, level, coins, rating "
+            "SELECT username, level, rating "
             "FROM users ORDER BY rating DESC, level DESC LIMIT 20"
         )
         return [dict(r) for r in await cur.fetchall()]
