@@ -224,7 +224,6 @@ async def profile_text(tg_id: int) -> str:
     ) or "Пока нет завершённых боёв."
     return (
         f"👤 <b>{name}</b>\n"
-        f"🏅 Рейтинг: <b>{user.get('rating',0)}</b> RP\n"
         f"🎯 Текущий этап: <b>{user.get('level',1)}</b>\n"
         f"⭐ Лучший этап: <b>{user.get('best_level',1)}</b>\n"
         f"⚔️ Бои: <b>{user.get('total_runs',0)}</b> · "
@@ -243,7 +242,7 @@ async def leaderboard_text(weekly: bool = False) -> str:
         db.row_factory = aiosqlite.Row
         if weekly:
             cur = await db.execute(
-                "SELECT u.username, SUM(r.rating_gain) AS score, COUNT(*) AS games "
+                "SELECT u.username, MAX(r.level) AS score, COUNT(*) AS games "
                 "FROM runs r JOIN users u ON u.telegram_id=r.telegram_id "
                 "WHERE r.created_at >= datetime('now','-7 days') "
                 "GROUP BY r.telegram_id ORDER BY score DESC, games DESC LIMIT 20"
@@ -251,8 +250,8 @@ async def leaderboard_text(weekly: bool = False) -> str:
             title = "📅 <b>ТОП НЕДЕЛИ</b>"
         else:
             cur = await db.execute(
-                "SELECT username,rating AS score,total_runs AS games FROM users "
-                "ORDER BY rating DESC,level DESC LIMIT 20"
+                "SELECT username,best_level AS score,total_runs AS games FROM users "
+                "ORDER BY best_level DESC,total_runs DESC LIMIT 20"
             )
             title = "🏆 <b>ОБЩИЙ ТОП</b>"
         rows = await cur.fetchall()
@@ -261,7 +260,7 @@ async def leaderboard_text(weekly: bool = False) -> str:
     lines = []
     for i, row in enumerate(rows, 1):
         label = ("@" + row["username"]) if row["username"] else "Игрок"
-        lines.append(f"{i}. {label} — <b>{row['score'] or 0} RP</b> · {row['games'] or 0} боёв")
+        lines.append(f"{i}. {label} — <b>{row['score'] or 1} этапов</b> · {row['games'] or 0} боёв")
     return title + "\n" + "\n".join(lines)
 
 
@@ -269,13 +268,13 @@ async def players_text() -> str:
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         cur = await db.execute(
-            "SELECT username,level,rating,wins FROM users "
-            "WHERE total_runs>0 ORDER BY rating DESC,level DESC LIMIT 20"
+            "SELECT username,level,best_level,wins FROM users "
+            "WHERE total_runs>0 ORDER BY best_level DESC,level DESC LIMIT 20"
         )
         rows = await cur.fetchall()
     lines = [
         f"{i}. {('@'+r['username']) if r['username'] else 'Игрок'} · "
-        f"этап {r['level']} · {r['rating']} RP · побед {r['wins']}"
+        f"лучший результат: {r['best_level']} этапов · побед {r['wins']}"
         for i, r in enumerate(rows, 1)
     ]
     return "👥 <b>ИГРОКИ CROWD GATES</b>\n" + ("\n".join(lines) if lines else "Пока игроков нет.")
@@ -568,8 +567,8 @@ async def leaderboard():
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         cur = await db.execute(
-            "SELECT username, level, rating "
-            "FROM users ORDER BY rating DESC, level DESC LIMIT 20"
+            "SELECT username, level, best_level AS score "
+            "FROM users ORDER BY best_level DESC, level DESC LIMIT 20"
         )
         return [dict(r) for r in await cur.fetchall()]
 
