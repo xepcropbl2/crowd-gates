@@ -3,7 +3,11 @@ name: Validate Crowd Gates
 on:
   push:
     branches:
+      - main
       - game-overhaul
+  pull_request:
+    branches:
+      - main
 
 permissions:
   contents: read
