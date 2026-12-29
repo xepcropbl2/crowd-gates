@@ -1,4 +1,5 @@
 import os
+import logging
 import json
 import hmac
 import hashlib
@@ -33,6 +34,7 @@ WEBAPP_URL = (
 DB_PATH = os.environ.get("DB_PATH", "game.db")
 
 app = FastAPI()
+logger = logging.getLogger("crowd_gates")
 
 
 @app.middleware("http")
@@ -192,12 +194,21 @@ def verify(x_init_data: str = Header(None, alias="X-Init-Data")) -> dict:
 async def _startup():
     await db_init()
     if bot:
-        # Webhooks avoid competing getUpdates pollers during Render deployments.
+        # Register one webhook and verify the exact public URL before serving traffic.
+        webhook_url = f"{WEBAPP_URL.rstrip('/')}/telegram/webhook"
         await bot.set_webhook(
-            url=f"{WEBAPP_URL}telegram/webhook",
+            url=webhook_url,
             secret_token=WEBHOOK_SECRET,
             allowed_updates=dp.resolve_used_update_types(),
             drop_pending_updates=False,
+        )
+        info = await bot.get_webhook_info()
+        if info.url != webhook_url:
+            raise RuntimeError("Telegram webhook URL verification failed")
+        logger.info(
+            "Telegram webhook ready; pending_updates=%s; last_error=%s",
+            info.pending_update_count,
+            info.last_error_message,
         )
 
 
@@ -213,8 +224,29 @@ async def telegram_webhook(request: Request):
         update = Update.model_validate(payload, context={"bot": bot})
     except Exception as exc:
         raise HTTPException(400, "invalid Telegram update") from exc
-    await dp.feed_update(bot, update)
+    logger.info("Telegram update received: update_id=%s", update.update_id)
+    try:
+        await dp.feed_update(bot, update)
+    except Exception:
+        logger.exception("Telegram update handler failed")
+        raise
     return {"ok": True}
+
+
+@app.get("/health")
+async def health():
+    if not bot:
+        raise HTTPException(503, "bot is not configured")
+    info = await bot.get_webhook_info()
+    expected_url = f"{WEBAPP_URL.rstrip('/')}/telegram/webhook"
+    webhook_ok = info.url == expected_url
+    return {
+        "ok": webhook_ok,
+        "bot_configured": True,
+        "webhook_configured": webhook_ok,
+        "pending_updates": info.pending_update_count,
+        "last_error_message": info.last_error_message,
+    }
 
 
 @app.on_event("shutdown")
