@@ -105,8 +105,8 @@ function makeGateRow(y,index) {
   let secondX=rand(105,615);
   for(let tries=0;Math.abs(secondX-firstX)<190&&tries<12;tries++) secondX=rand(105,615);
   if(Math.abs(secondX-firstX)<190) secondX=firstX<360?rand(390,615):rand(105,330);
-  const left=makeGate(firstX,y,undefined,{rowId,lane:"route-a"});
-  const right=makeGate(secondX,y,undefined,{rowId,lane:"route-b"});
+  const left=makeGate(firstX,y+rand(-92,92),undefined,{rowId,lane:"route-a"});
+  const right=makeGate(secondX,y+rand(-92,92),undefined,{rowId,lane:"route-b"});
   const mathGate=gateType(), tacticalGate=tacticalGateType();
   if ((index+S.level)%2===0) { left.type=mathGate; right.type=tacticalGate; }
   else { left.type=tacticalGate; right.type=mathGate; }
