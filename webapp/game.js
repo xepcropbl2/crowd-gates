@@ -103,18 +103,21 @@ function tacticalGateType() {
 }
 function makeGates() {
   const result = [];
-  [470,745,1020].forEach((y,index) => {
-    const left=makeGate(rand(190,265),y);
-    const right=makeGate(rand(455,530),y);
+  // Only two decision points per arena: four gates total.
+  [650,1010].forEach((y,index) => {
+    const left=makeGate(rand(190,265),y,undefined,{rowId:"row"+index,lane:"left"});
+    const right=makeGate(rand(455,530),y,undefined,{rowId:"row"+index,lane:"right"});
     const mathGate=gateType(), tacticalGate=tacticalGateType();
     if ((index+S.level)%2===0) { left.type=mathGate; right.type=tacticalGate; }
     else { left.type=tacticalGate; right.type=mathGate; }
     result.push(left,right);
   });
-  if(S.level>=5 && Math.random()<.24) {
-    const y=[600,875][Math.floor(Math.random()*2)];
-    result.push(makeGate(360,y,Math.random()<.78?"x5":"x10",{
-      w:142,moving:true,baseX:360,amplitude:175,moveRate:rand(.0007,.001),phase:rand(0,6.28)
+  // Rare moving multiplier appears only in advanced stages.
+  if(S.level>=7 && Math.random()<.12) {
+    const y=820;
+    result.push(makeGate(360,y,Math.random()<.8?"x5":"x10",{
+      rowId:"bonus",lane:"center",w:142,moving:true,baseX:360,amplitude:175,
+      moveRate:rand(.0007,.001),phase:rand(0,6.28)
     }));
   }
   return result;
@@ -156,15 +159,17 @@ function spawnBlue(x) {
 }
 function spawnRed() {
   const alive = S.mobs.filter(m=>m.team==="red").length;
-  const count = Math.min(4,1+Math.floor((S.level-1)/5));
-  const speed = Math.min(4.2,2.1+S.level*.055);
-  for(let i=0;i<count && alive+i<34 && S.mobs.length<560;i++){
-    const r=Math.random(), kind=r<.19?"tank":r<.43?"runner":"soldier";
+  // Enemy assaults arrive as real waves, not tiny groups.
+  const count = Math.min(16,8+Math.floor((S.level-1)*.75));
+  const speed = Math.min(4.5,2.35+S.level*.065);
+  for(let i=0;i<count && alive+i<120 && S.mobs.length<620;i++){
+    const r=Math.random(), kind=r<.2?"tank":r<.55?"runner":"soldier";
     S.mobs.push({
-      x:rand(70,W-70),y:150,prevY:150,team:"red",kind,
-      hp:kind==="tank"?4:1,maxHp:kind==="tank"?4:1,
-      damage:kind==="tank"?2.2:kind==="runner"?1.25:1,
-      speed:kind==="runner"?speed*1.35:kind==="tank"?speed*.72:speed,
+      x:rand(45,W-45),y:rand(138,168),prevY:150,team:"red",kind,
+      hp:kind==="tank"?4:kind==="runner"?2:1,
+      maxHp:kind==="tank"?4:kind==="runner"?2:1,
+      damage:kind==="tank"?2.2:kind==="runner"?1.35:1,
+      speed:kind==="runner"?speed*1.3:kind==="tank"?speed*.72:speed,
       phase:rand(0,6)
     });
   }
@@ -195,6 +200,7 @@ async function finish(win) {
 function endRun(win,reason="") {
   if(S.state!=="playing") return;
   S.state=win?"win":"lose"; S.dragging=false; S.reason=reason;
+  clearPausedGame();
   finish(win);
 }
 function update(dt) {
@@ -205,13 +211,29 @@ function update(dt) {
     g.prevY=g.y; g.y+=1.05*k; g.pulse+=.045*k;
     if(g.moving) g.x=g.baseX+Math.sin(S.elapsed*g.moveRate+g.phase)*g.amplitude;
   }
-  let top=H;
-  for(const g of S.gates) top=Math.min(top,g.y);
-  for(const g of S.gates) if(g.y>H+100) {
-    g.y=top-340-rand(0,70); top=g.y; g.x=rand(185,535);
-    g.type=g.moving?(Math.random()<.72?"x5":"x10"):gateType();
-    if(g.moving){g.baseX=360;g.phase=rand(0,6.28);g.moveRate=rand(.00075,.00115);}
-    g.count=0; g.id=S.nextGateId++;
+  // Recycle whole gate pairs together so their two routes stay aligned.
+  const gateRows=new Map();
+  for(const g of S.gates){
+    const key=g.rowId||("single-"+g.id);
+    if(!gateRows.has(key)) gateRows.set(key,[]);
+    gateRows.get(key).push(g);
+  }
+  const regularRows=[...gateRows.entries()].filter(([key])=>key!=="bonus").sort((a,b)=>Math.min(...a[1].map(g=>g.y))-Math.min(...b[1].map(g=>g.y)));
+  for(const [key,row] of regularRows){
+    if(row[0].y<=H+100) continue;
+    const others=regularRows.filter(([otherKey])=>otherKey!==key).flatMap(([,items])=>items);
+    const top=others.length?Math.min(...others.map(g=>g.y)):470;
+    const newY=top-360-rand(0,35);
+    for(const g of row){
+      g.y=newY;g.prevY=newY;g.x=g.lane==="left"?rand(190,265):rand(455,530);
+      g.type=gateType();g.count=0;g.id=S.nextGateId++;
+    }
+  }
+  const bonus=S.gates.find(g=>g.rowId==="bonus");
+  if(bonus&&bonus.y>H+100){
+    const top=Math.min(...S.gates.filter(g=>g!==bonus).map(g=>g.y));
+    bonus.y=top-390;bonus.prevY=bonus.y;bonus.id=S.nextGateId++;
+    bonus.type=Math.random()<.8?"x5":"x10";bonus.count=0;
   }
   for(const p of S.particles) { p.x+=p.vx*k; p.y+=p.vy*k; p.life-=k; p.vx*=.985; p.vy*=.985; }
   S.particles=S.particles.filter(p=>p.life>0);
@@ -220,7 +242,7 @@ function update(dt) {
   if(S.dragging && S.mobs.length<460 && now-S.lastShot>=fireDelay) {
     S.lastShot=now; spawnBlue(S.cannonX);
   }
-  const waveDelay=Math.max(920,1850-S.level*48);
+  const waveDelay=Math.max(760,1450-S.level*35);
   if(now-S.lastWave>=waveDelay){S.lastWave=now;spawnRed();}
 
   const born=[];
@@ -413,11 +435,9 @@ function drawOverlay() {
     text("CROWD",360,430,28,"#75eaff",900);
     text("GATES",360,484,66,"#fff",950);
     text("СОБЕРИ АРМИЮ. ПРОРВИСЬ К КРЕПОСТИ.",360,548,17,"#c6e8f1",800);
-    panel(92,610,536,86,20,"#087e9d","#4fe6ff");
-    text(S.state==="loading"?"ПОДКЛЮЧАЕМСЯ...":S.runStarting?"ЗАПУСК РАУНДА...":"НОВАЯ ИГРА",360,653,22,"#fff",900);
-    panel(92,716,536,74,18,"rgba(255,255,255,.09)","rgba(125,210,235,.35)");
-    text("ПРОДОЛЖИТЬ",360,753,20,"#dff8ff",900);
-    text("Пауза сохраняет текущий раунд",360,842,16,"#b5d3df",600);
+    panel(92,630,536,96,20,"#087e9d","#4fe6ff");
+    text(S.state==="loading"?"ПОДКЛЮЧАЕМСЯ...":S.runStarting?"ВОЗВРАЩАЕМСЯ В БОЙ...":"ПРОДОЛЖИТЬ БОЙ",360,678,22,"#fff",900);
+    text("Сохранённый раунд откроется с того же места",360,790,15,"#b5d3df",600);
   }
   if(S.state==="paused"){
     ctx.fillStyle="rgba(2,8,16,.82)";ctx.fillRect(0,0,W,H);
@@ -491,6 +511,7 @@ function hit(x,y,c){return x>=c.x&&x<=c.x+288&&y>=c.y&&y<=c.y+94;}
 function savePausedGame(){
   try{
     const snapshot={level:S.level,runId:S.runId,elapsed:S.elapsed,lastShot:S.lastShot,lastWave:S.lastWave,
+      nextGateId:S.nextGateId,spawnIndex:S.spawnIndex,nextRangedAt:S.nextRangedAt,
       cannonX:S.cannonX,baseHP:S.baseHP,baseMaxHP:S.baseMaxHP,cannonHP:S.cannonHP,cannonMaxHP:S.cannonMaxHP,
       kills:S.kills,mobs:S.mobs.map(m=>({...m,passed:[...(m.passed||[])]})),gates:S.gates,particles:S.particles,
       coins:S.coins,rating:S.rating};
@@ -514,13 +535,11 @@ canvas.addEventListener("pointerdown",async e=>{
   const p=pointerPoint(e);
   if(S.state==="loading") return;
   if(S.state==="menu"){
-    if(p.y>=600&&p.y<=705){
-      clearPausedGame();reset(S.level);S.state="ready";S.dragging=true;if(!S.runStarting)startRun();return;
-    }
-    if(p.y>=710&&p.y<=800){
-      if(restorePausedGame())resumeGame();
-      else {S.toast="Нет сохранённого раунда";S.toastUntil=performance.now()+2200;}
-      return;
+    if(p.y>=615&&p.y<=740){
+      if(restorePausedGame()){resumeGame();return;}
+      // If the previous round ended, continue at the server-saved level.
+      reset(S.user?.level||S.level);S.state="ready";S.dragging=false;
+      if(!S.runStarting)startRun();return;
     }
     return;
   }
