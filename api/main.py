@@ -496,8 +496,6 @@ async def run_finish(payload: dict, u: dict = Depends(verify)):
             raise HTTPException(400, "run session expired")
 
         level = int(session["level"])
-        survived = max(0, min(3600, int(duration)))
-        boss_bonus = min(120, 35 + level * 5) if payload.get("boss_defeated") is True else 0
         reward = 0
         rating_gain = 0
         await db.execute(
