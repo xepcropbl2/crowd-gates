@@ -213,6 +213,10 @@ async def run_start(u: dict = Depends(verify)):
     now = time.time()
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute(
+            "UPDATE run_sessions SET status='expired' WHERE status='active' AND started_at < ?",
+            (now - 4 * 3600,),
+        )
+        await db.execute(
             "DELETE FROM run_sessions WHERE started_at < ? AND status != 'active'",
             (now - 14 * 86400,),
         )
