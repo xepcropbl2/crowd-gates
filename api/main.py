@@ -160,7 +160,7 @@ async def profile(u: dict = Depends(verify)):
 
 @app.post("/api/run/finish")
 async def run_finish(payload: dict, u: dict = Depends(verify)):
-    win = bool(payload.get("win"))
+    win = payload.get("win") is True
     level = int(payload.get("level", 1))
     reward = 0
     if win:
