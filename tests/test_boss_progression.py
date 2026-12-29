@@ -12,6 +12,8 @@ class BossProgressionTests(unittest.TestCase):
         self.assertIn("const damageScale=clamp(progressionScale*upgradeScale,1,3.2);", game)
         self.assertIn("attackReach=b.type===\"hunter\"?185:150", game)
         self.assertIn("b.recoverUntil=S.elapsed+900", game)
+        complete = game[game.index("function completeStage("):game.index("function unitRadius(")]
+        self.assertIn("finish(win);", complete)
 
     def test_boss_time_to_defeat_stays_inside_bonus_round_at_every_level(self):
         for level in range(2, 101):
