@@ -32,6 +32,16 @@ WEBAPP_URL = (
 DB_PATH = os.environ.get("DB_PATH", "game.db")
 
 app = FastAPI()
+
+
+@app.middleware("http")
+async def prevent_stale_webapp_cache(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path in {"/", "/index.html", "/game.js"}:
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+    return response
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
