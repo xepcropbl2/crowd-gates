@@ -18,7 +18,7 @@ ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
 
 const MAX_ACTIVE_UNITS = 460;
 const S = {
-  state: "loading", user: null, level: 1, coins: 0, rating: 0,
+  state: "loading", user: null, level: 1, rating: 0,
   cannonX: W / 2, crowd: 18, reserve: 18, mobs: [], gates: [],
   particles: [], stars: [], elapsed: 0, lastShot: 0, lastWave: 0,
   baseHP: 520, baseMaxHP: 520, cannonHP: 220, cannonMaxHP: 220,
@@ -205,7 +205,7 @@ async function finish(win) {
   S.finishPending=true; S.finishError="";
   try {
     const r=await api("/api/run/finish",{run_id:S.runId,win,kills:S.kills,boss_defeated:!!S.bossDefeated});
-    S.user=r.user; S.coins=0; S.rating=r.user.rating||0;
+    S.user=r.user; S.rating=r.user.rating||0;
     S.reward=r.reward||0; S.ratingGain=r.rating_gain||0;
   } catch(e) {
     S.finishError="Не удалось сохранить результат. Нажми, чтобы повторить.";
@@ -713,7 +713,7 @@ canvas.addEventListener("pointerdown",async e=>{
     S.upgradeBusy=true;S.upgradeError="";
     try{
       const r=await api("/api/upgrade",{choice:chosen.key});
-      S.user=r.user;S.coins=0;S.rating=r.user.rating||0;
+      S.user=r.user;S.rating=r.user.rating||0;
       clearPausedGame();reset(S.level+1);S.state="ready";startRun();
     }catch(err){
       S.upgradeError="Не удалось применить усиление. Коснись карточки ещё раз.";
@@ -734,7 +734,7 @@ function loop(t){
 (async()=>{
   try{
     const r=await api("/api/auth",{});
-    S.user=r.user;S.coins=0;S.rating=r.user.rating||0;
+    S.user=r.user;S.rating=r.user.rating||0;
     reset(r.user.level||1);S.state="menu";
     if(restorePausedGame()) S.state="paused";
   }catch(e){
