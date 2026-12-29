@@ -16,9 +16,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Wake Render and verify bot health endpoint
+      - name: Wake Render and verify Telegram webhook
         run: |
-          curl --fail --silent --show-error \
+          health="$(curl --fail --silent --show-error \
             --retry 8 --retry-delay 10 --retry-all-errors \
             --connect-timeout 10 --max-time 90 \
-            https://crowd-gates.onrender.com/health
+            https://crowd-gates.onrender.com/health)"
+          printf '%s\n' "$health"
+          python -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") and d.get("bot_configured") and d.get("webhook_configured"), d' <<< "$health"
