@@ -9,7 +9,7 @@
   html, body {
     margin: 0;
     height: 100%;
-    background: #0e0f14;
+    background: radial-gradient(ellipse at 50% 35%, #172d4a 0%, #0b1425 58%, #050a14 100%);
     overflow: hidden;
     overscroll-behavior: none;
     touch-action: none;
@@ -24,8 +24,9 @@
     align-items: center;
     justify-content: center;
   }
-  canvas { display: block; touch-action: none; }
+  canvas { display: block; touch-action: none; outline: none; -webkit-tap-highlight-color: transparent; }
   #hud {
+    display: none;
     position: fixed;
     top: calc(env(safe-area-inset-top, 0px) + 8px);
     left: 12px;
