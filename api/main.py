@@ -132,6 +132,15 @@ async def db_init():
         ]:
             if name not in run_columns:
                 await db.execute(f"ALTER TABLE runs ADD COLUMN {name} {definition}")
+        await db.execute("""
+            UPDATE users SET
+                wins=(SELECT COUNT(*) FROM runs WHERE runs.telegram_id=users.telegram_id AND result='win'),
+                losses=(SELECT COUNT(*) FROM runs WHERE runs.telegram_id=users.telegram_id AND result='lose'),
+                total_runs=(SELECT COUNT(*) FROM runs WHERE runs.telegram_id=users.telegram_id),
+                total_kills=(SELECT COALESCE(SUM(kills),0) FROM runs WHERE runs.telegram_id=users.telegram_id),
+                best_level=MAX(best_level, COALESCE((SELECT MAX(level) FROM runs WHERE runs.telegram_id=users.telegram_id),1)),
+                registered_at=COALESCE(registered_at,CURRENT_TIMESTAMP)
+        """)
         await db.commit()
 
 
@@ -552,7 +561,7 @@ async def leaderboard():
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         cur = await db.execute(
-            "SELECT username, level, coins, rating "
+            "SELECT username, level, rating "
             "FROM users ORDER BY rating DESC, level DESC LIMIT 20"
         )
         return [dict(r) for r in await cur.fetchall()]
