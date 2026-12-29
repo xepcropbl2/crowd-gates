@@ -344,7 +344,7 @@ function update(dt) {
           m.passed.add(g.id); particle(m.x,g.y,g.type==="div2"?"#ff6882":"#54dcff",6,2.4);
           if(g.type==="x2"||g.type==="x3"||g.type==="x5"||g.type==="x10"){
             const extra=g.type==="x2"?1:g.type==="x3"?2:g.type==="x5"?4:9;
-            for(let n=0;n<extra;n++){
+            for(let n=0;n<extra && S.mobs.length+born.length<MAX_ACTIVE_UNITS;n++){
               const spread=(n-(extra-1)/2)*7;
               born.push({...m,x:clamp(m.x+spread+rand(-3,3),28,W-28),passed:new Set(m.passed)});
             }
@@ -362,14 +362,26 @@ function update(dt) {
           }
         }
       }
-      if(!S.bossPhase&&m.y<145){m.dead=true;S.baseHP-=3*(m.damage||1);if(S.mobs.length<100)particle(m.x,150,"#4ee5c1",3,1.5);if(S.baseHP<=0){endRun(true);return;}}
+      if(m.y<145){
+        m.dead=true;
+        if(S.bossPhase&&S.boss){
+          // Units keep their lane and gate path, then contribute to the boss assault at the top.
+          S.boss.hp-=Math.max(.7,m.damage||1)*1.35;
+          S.boss.flash=100;
+          particle(m.x,150,"#ffd36e",3,1.8);
+        }else{
+          S.baseHP-=3*(m.damage||1);
+          if(S.mobs.length<100)particle(m.x,150,"#4ee5c1",3,1.5);
+          if(S.baseHP<=0){endRun(true);return;}
+        }
+      }
     } else {
       m.y+=m.speed*k;
       if(m.y>H-168){m.dead=true;S.cannonHP-=m.damage?m.damage*8:(m.kind==="tank"?18:10);S.shake=8;if(S.mobs.length<100)particle(m.x,H-165,"#ff5876",6,2.5);if(S.cannonHP<=0){endRun(false,"Оборона прорвана");return;}}
     }
     m.phase+=.09*k;
   }
-  if(born.length) S.mobs.push(...born.slice(0,Math.max(0,580-S.mobs.length)));
+  if(born.length) S.mobs.push(...born.slice(0,Math.max(0,MAX_ACTIVE_UNITS-S.mobs.length)));
 
   solveUnitCollisions(k);
   if(S.boss){
@@ -523,12 +535,15 @@ function drawCannon(t) {
   ctx.restore();
 }
 function drawHud() {
-  panel(20,178,178,76,18);text("ВРАЖЕСКАЯ БАЗА",109,199,13,"#b8d7e5",800);text(Math.ceil(S.baseHP)+" / "+S.baseMaxHP,109,225,22,"#fff",900);bar(36,240,146,5,S.baseHP/S.baseMaxHP,"#4be0bc");
+  panel(20,178,178,76,18);
+  text("ВРАЖЕСКАЯ БАЗА",109,199,13,"#b8d7e5",800);
+  text(S.bossPhase?"РАЗРУШЕНА":Math.ceil(S.baseHP)+" / "+S.baseMaxHP,109,225,S.bossPhase?16:22,"#fff",900);
+  if(!S.bossPhase)bar(36,240,146,5,S.baseHP/S.baseMaxHP,"#4be0bc");
   panel(522,178,178,76,18);text("НАША КРЕПОСТЬ",611,199,13,"#b8d7e5",800);text(Math.ceil(S.cannonHP)+" / "+S.cannonMaxHP,611,225,22,"#fff",900);bar(538,240,146,5,S.cannonHP/S.cannonMaxHP,"#4bd9ff");
   panel(220,174,280,50,16,"rgba(7,19,34,.9)","rgba(123,209,235,.25)");
   text(S.bossPhase?"БОСС-РАУНД · ЭТАП "+S.level:"ЭТАП "+S.level,360,199,S.bossPhase?14:17,"#fff",900);
   panel(24,270,672,56,16,"rgba(7,19,34,.72)","rgba(123,209,235,.13)");
-  text("БОЙЦЫ  "+S.mobs.filter(m=>m.team==="blue").length,360,298,16,"#bfeeff",800);
+  text("БОЙЦЫ  "+S.mobs.filter(m=>m.team==="blue"&&!m.dead).length,360,298,16,"#bfeeff",800);
   text("УБИЙСТВА  "+S.kills,600,298,16,"#ff9aaa",800);
   if(S.boss){
     panel(165,112,390,48,14,"rgba(62,23,37,.94)","rgba(255,116,132,.75)");
