@@ -43,6 +43,8 @@ jobs:
         with:
           node-version: "20"
       - name: Compile Python API
-        run: python -m py_compile api/main.py
+        run: python -m py_compile api/main.py api/rewards.py
+      - name: Test rewards and progression through level 100
+        run: python -m unittest discover -s tests -v
       - name: Check game JavaScript syntax
         run: node --check webapp/game.js
