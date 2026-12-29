@@ -215,9 +215,9 @@ function beginBossPhase(){
   S.mobs=S.mobs.filter(m=>m.team==="blue"&&!m.dead);S.lastWave=S.elapsed;S.lastShot=0;
   const type=["crusher","hunter","devourer"][(S.level-2)%3];
   const specs={
-    crusher:{hp:3100+S.level*150,radius:66,timer:52000,moveEvery:3900,attackEvery:3900,moveRate:.00034},
-    hunter:{hp:2900+S.level*140,radius:43,timer:52000,moveEvery:1450,attackEvery:3300,moveRate:.00135},
-    devourer:{hp:3200+S.level*145,radius:58,timer:52000,moveEvery:2500,attackEvery:4300,moveRate:.00072}
+    crusher:{hp:4500+S.level*180,radius:66,timer:60000,moveEvery:3900,attackEvery:3900,moveRate:.00034},
+    hunter:{hp:4200+S.level*170,radius:43,timer:60000,moveEvery:1450,attackEvery:3300,moveRate:.00135},
+    devourer:{hp:4600+S.level*175,radius:58,timer:60000,moveEvery:2500,attackEvery:4300,moveRate:.00072}
   };
   const spec=specs[type];
   S.boss={type,x:rand(170,550),y:rand(340,760),targetX:rand(90,630),targetY:rand(330,900),
@@ -228,7 +228,7 @@ function beginBossPhase(){
 }
 async function applyUpgrade(choice){
   if(S.upgradeBusy||!choice)return;
-  S.upgradeBusy=true;S.upgradeError="";S.pendingUpgradeChoice=choice;
+  S.upgradeBusy=true;S.finishPending=true;S.upgradeError="";S.pendingUpgradeChoice=choice;
   try{
     const r=await api("/api/run/finish",{run_id:S.runId,win:true,kills:S.kills,boss_defeated:!!S.bossDefeated,upgrade_choice:choice});
     S.user=r.user;S.rating=r.user.rating||0;S.reward=r.reward||0;S.ratingGain=r.rating_gain||0;
@@ -390,6 +390,13 @@ function update(dt) {
     if(m.team==="blue"){
       // Troops never home in on bosses: they keep moving in the direction set by the player.
       m.y-=m.speed*k;
+      // During the bonus round, troops slow down when they reach the boss so the fight
+      // becomes a sustained clash instead of a one-frame pass-through.
+      if(S.bossPhase&&S.boss){
+        const bx=m.x-S.boss.x,by=m.y-S.boss.y;
+        const holdRadius=S.boss.radius+unitRadius(m)+105;
+        if(bx*bx+by*by<holdRadius*holdRadius)m.y+=m.speed*k*.82;
+      }
       for(const g of S.gates){
         if(Math.abs(m.y-g.y)>100 || m.passed.has(g.id)) continue;
         const before=m.prevY-g.prevY, after=m.y-g.y;
@@ -448,11 +455,11 @@ function update(dt) {
       const dx=unit.x-b.x,dy=unit.y-b.y;
       const attackRadius=b.radius+unitRadius(unit)+135;
       if(dx*dx+dy*dy<attackRadius*attackRadius && S.elapsed>=(unit.bossHitAt||0)){
-        unit.bossHitAt=S.elapsed+(unit.kind==="marksman"?360:400);
+        unit.bossHitAt=S.elapsed+650;
         const typeBonus=unit.kind==="marksman"?1.35:unit.kind==="heavy"?1.2:1;
         const attackers=S.mobs.reduce((n,m)=>n+(!m.dead&&m.team==="blue"&&((m.x-b.x)**2+(m.y-b.y)**2<(b.radius+unitRadius(m)+135)**2)?1:0),0);
-        const squadDps=clamp(48+attackers*.48,48,105);
-        b.hp-=squadDps/Math.max(1,attackers)*.42*typeBonus;
+        const squadDps=clamp(70+attackers*.38,70,115);
+        b.hp-=squadDps/Math.max(1,attackers)*.65*typeBonus;
         b.flash=90;particle((unit.x+b.x)/2,(unit.y+b.y)/2,"#ffd36e",2,1.8);
       }
     }
