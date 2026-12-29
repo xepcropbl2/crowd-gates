@@ -552,7 +552,7 @@ async def leaderboard():
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         cur = await db.execute(
-            "SELECT telegram_id, username, level, coins, rating "
+            "SELECT username, level, coins, rating "
             "FROM users ORDER BY rating DESC, level DESC LIMIT 20"
         )
         return [dict(r) for r in await cur.fetchall()]
