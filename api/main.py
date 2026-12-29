@@ -154,16 +154,21 @@ async def db_init():
 async def get_user(tg_id: int, username: str | None = None) -> dict:
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
+        # INSERT OR IGNORE makes first-time registration safe under concurrent requests.
+        await db.execute(
+            "INSERT OR IGNORE INTO users(telegram_id, username) VALUES(?, ?)",
+            (tg_id, username),
+        )
+        if username:
+            await db.execute(
+                "UPDATE users SET username=? WHERE telegram_id=?",
+                (username, tg_id),
+            )
+        await db.commit()
         cur = await db.execute("SELECT * FROM users WHERE telegram_id=?", (tg_id,))
         row = await cur.fetchone()
         if not row:
-            await db.execute(
-                "INSERT INTO users(telegram_id, username) VALUES(?, ?)",
-                (tg_id, username),
-            )
-            await db.commit()
-            cur = await db.execute("SELECT * FROM users WHERE telegram_id=?", (tg_id,))
-            row = await cur.fetchone()
+            raise RuntimeError("user registration failed")
         return dict(row)
 
 
