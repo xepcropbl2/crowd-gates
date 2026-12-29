@@ -503,7 +503,9 @@ function draw() {
     ctx.strokeStyle = "rgba(105,211,255,0.55)"; ctx.lineWidth = 2; drawRounded(44,H/2-155,W-88,310,30); ctx.stroke();
     ctx.fillStyle = "#fff"; ctx.font = "900 48px system-ui"; ctx.fillText("CROWD GATES",W/2,H/2-70);
     ctx.fillStyle = "#9ce8ff"; ctx.font = "800 24px system-ui"; ctx.fillText("СОБЕРИ СВОЮ АРМИЮ",W/2,H/2-18);
-    ctx.fillStyle = "#dceaf8"; ctx.font = "21px system-ui"; ctx.fillText("Зажми экран и веди пушкой в стороны",W/2,H/2+35);
+    ctx.fillStyle = S.reason ? "#ffb2bd" : "#dceaf8";
+    ctx.font = "19px system-ui";
+    ctx.fillText(S.reason || "Зажми экран и веди пушкой в стороны",W/2,H/2+35);
     ctx.fillStyle = "#087eae"; drawRounded(125,H/2+76,W-250,60,18); ctx.fill();
     ctx.fillStyle = "#fff"; ctx.font = "900 22px system-ui"; ctx.fillText("КОСНИСЬ, ЧТОБЫ НАЧАТЬ",W/2,H/2+115);
   }
@@ -586,10 +588,10 @@ canvas.addEventListener(
       const x = ((e.clientX - rect.left) / rect.width) * W;
       const y = ((e.clientY - rect.top) / rect.height) * H;
       const choices = [
-        { key: "crowd", x: 70, y: H/2 - 112 },
-        { key: "speed", x: 370, y: H/2 - 112 },
-        { key: "cannon", x: 70, y: H/2 - 24 },
-        { key: "damage", x: 370, y: H/2 - 24 }
+        { key: "crowd", x: 70, y: H/2 - 60 },
+        { key: "speed", x: 370, y: H/2 - 60 },
+        { key: "cannon", x: 70, y: H/2 + 28 },
+        { key: "damage", x: 370, y: H/2 + 28 }
       ];
       const chosen = choices.find(c => x >= c.x && x <= c.x + 280 && y >= c.y && y <= c.y + 72);
       const nextLevel = S.state === "win" ? S.level + 1 : S.level;
