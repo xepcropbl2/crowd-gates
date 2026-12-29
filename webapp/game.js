@@ -808,7 +808,7 @@ function hit(x,y,c){return x>=c.x&&x<=c.x+288&&y>=c.y&&y<=c.y+94;}
 function savePausedGame(){
   try{
     const snapshot={level:S.level,runId:S.runId,elapsed:S.elapsed,lastShot:S.lastShot,lastWave:S.lastWave,
-      nextGateId:S.nextGateId,spawnIndex:S.spawnIndex,nextRangedAt:S.nextRangedAt,
+      nextGateId:S.nextGateId,spawnIndex:S.spawnIndex,enemyWaveIndex:S.enemyWaveIndex,nextRangedAt:S.nextRangedAt,
        nextGateAt:S.nextGateAt,nextGateRow:S.nextGateRow,
       cannonX:S.cannonX,baseHP:S.baseHP,baseMaxHP:S.baseMaxHP,cannonHP:S.cannonHP,cannonMaxHP:S.cannonMaxHP,
       kills:S.kills,mobs:S.mobs.map(m=>({...m,passed:[...(m.passed||[])]})),gates:S.gates,particles:S.particles,
