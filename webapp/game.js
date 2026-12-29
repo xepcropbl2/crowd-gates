@@ -16,6 +16,8 @@ canvas.width = W * DPR;
 canvas.height = H * DPR;
 ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
 
+const MAX_ACTIVE_UNITS = 300;
+const MAX_BLUE_UNITS = 220;
 const S = {
   state: "loading", user: null, level: 1, coins: 0, rating: 0,
   cannonX: W / 2, crowd: 18, reserve: 18, mobs: [], gates: [],
@@ -95,7 +97,7 @@ function gateType() {
   return r<divisionChance+.56?"x2":"x3";
 }
 function tacticalGateType() {
-  const pool=S.level<5?["damage","shield"]:["damage","shield","speed"];
+  const pool=["damage","shield","speed","size"];
   return pool[Math.floor(Math.random()*pool.length)];
 }
 function makeGateRow(y,index) {
@@ -112,7 +114,7 @@ function makeGateRow(y,index) {
   else { left.type=tacticalGate; right.type=mathGate; }
   const row=[left,right];
   // Very rare moving bonus gate: a high-risk/high-reward extra route.
-  if(S.level>=7 && Math.random()<.05) {
+  if(S.level>=7 && Math.random()<.05 && S.mobs.length<MAX_ACTIVE_UNITS-4) {
     row.push(makeGate(360,y,Math.random()<.88?"x5":"x10",{
       rowId:rowId+"bonus",lane:"center",w:142,moving:true,baseX:360,amplitude:175,
       moveRate:rand(.0007,.001),phase:rand(0,6.28)
@@ -163,11 +165,11 @@ function spawnBlue(x) {
   S.mobs.push(unit);
 }
 function spawnRed() {
-  const alive = S.mobs.filter(m=>m.team==="red").length;
+  const alive = S.mobs.reduce((n,m)=>n+(m.team==="red"&&!m.dead?1:0),0);
   // Enemy assaults arrive as real waves, not tiny groups.
   const count = Math.min(16,8+Math.floor((S.level-1)*.75));
   const speed = Math.min(4.1,2.25+S.level*.055);
-  for(let i=0;i<count && alive+i<120 && S.mobs.length<620;i++){
+  for(let i=0;i<count && alive+i<80 && S.mobs.length<MAX_ACTIVE_UNITS;i++){
     const r=Math.random(), kind=r<.2?"tank":r<.55?"runner":"soldier";
     S.mobs.push({
       x:rand(45,W-45),y:rand(138,168),prevY:150,team:"red",kind,
@@ -291,7 +293,7 @@ function update(dt) {
   S.particles=S.particles.filter(p=>p.life>0);
 
   const fireDelay=Math.max(82,138-Math.max(0,(S.user?.fire_rate||1)-1)*6);
-  if(S.dragging && S.mobs.length<460 && now-S.lastShot>=fireDelay) {
+  if(S.dragging && S.mobs.length<MAX_ACTIVE_UNITS && S.mobs.reduce((n,m)=>n+(m.team==="blue"&&!m.dead?1:0),0)<MAX_BLUE_UNITS && now-S.lastShot>=fireDelay) {
     S.lastShot=now; spawnBlue(S.cannonX);
   }
   const waveDelay=Math.max(1000,1650-S.level*28);
@@ -308,7 +310,7 @@ function update(dt) {
     if(m.team==="blue"){
       m.y-=m.speed*k;
       for(const g of S.gates){
-        if(m.passed.has(g.id)) continue;
+        if(Math.abs(m.y-g.y)>100 || m.passed.has(g.id)) continue;
         const before=m.prevY-g.prevY, after=m.y-g.y;
         if(before>0 && after<=0 && Math.abs(m.x-g.x)<g.w/2+12){
           m.passed.add(g.id); particle(m.x,g.y,g.type==="div2"?"#ff6882":"#54dcff",6,2.4);
@@ -326,13 +328,16 @@ function update(dt) {
             m.shield=Math.min(3,(m.shield||0)+1); m.buff="ЩИТ";
           } else if(g.type==="speed") {
             m.speed*=1.18; m.buff="СКОРОСТЬ";
+          } else if(g.type==="size") {
+            m.radius=Math.min(27,unitRadius(m)*1.24); m.mass=Math.min(4.5,unitMass(m)*1.35);
+            m.hp+=1; m.maxHp+=1; m.buff="РОСТ";
           }
         }
       }
-      if(m.y<145){m.dead=true;S.baseHP-=3*(m.damage||1);particle(m.x,150,"#4ee5c1",5,2);if(S.baseHP<=0){endRun(true);return;}}
+      if(m.y<145){m.dead=true;S.baseHP-=3*(m.damage||1);if(S.mobs.length<100)particle(m.x,150,"#4ee5c1",3,1.5);if(S.baseHP<=0){endRun(true);return;}}
     } else {
       m.y+=m.speed*k;
-      if(m.y>H-168){m.dead=true;S.cannonHP-=m.damage?m.damage*8:(m.kind==="tank"?18:10);S.shake=8;particle(m.x,H-165,"#ff5876",12,4);if(S.cannonHP<=0){endRun(false,"Оборона прорвана");return;}}
+      if(m.y>H-168){m.dead=true;S.cannonHP-=m.damage?m.damage*8:(m.kind==="tank"?18:10);S.shake=8;if(S.mobs.length<100)particle(m.x,H-165,"#ff5876",6,2.5);if(S.cannonHP<=0){endRun(false,"Оборона прорвана");return;}}
     }
     m.phase+=.09*k;
   }
@@ -397,7 +402,7 @@ function drawFortress(t) {
   ctx.restore();
 }
 function drawGate(g,t) {
-  const good=g.type!=="div2", color=g.type==="div2"?"#ff7188":g.type==="shield"?"#7dffbd":g.type==="damage"?"#ffbd68":g.type==="speed"?"#c79aff":"#51e1ff";
+  const good=g.type!=="div2", color=g.type==="div2"?"#ff7188":g.type==="shield"?"#7dffbd":g.type==="damage"?"#ffbd68":g.type==="speed"?"#c79aff":g.type==="size"?"#9dff8a":"#51e1ff";
   ctx.save();
   ctx.translate(g.x,g.y);
   ctx.shadowColor=color;ctx.shadowBlur=22+Math.sin(g.pulse)*4;
@@ -407,8 +412,8 @@ function drawGate(g,t) {
   rounded(-g.w/2,-36,g.w,72,17);ctx.fillStyle=grad;ctx.fill();
   ctx.shadowBlur=0;ctx.lineWidth=3;ctx.strokeStyle=color;ctx.stroke();
   rounded(-g.w/2+10,-25,g.w-20,7,4);ctx.fillStyle="rgba(255,255,255,.16)";ctx.fill();
-  const symbols={x2:"× 2",x3:"× 3",x5:"× 5",x10:"× 10",div2:"÷ 2",damage:"⚔",shield:"◇",speed:"»"};
-  const labels={x2:"ЕЩЁ БОЙЦЫ",x3:"ЕЩЁ БОЙЦЫ",x5:"РЕДКИЙ БОНУС",x10:"РЕДКИЙ БОНУС",div2:"ПОТЕРЯ БОЙЦОВ",damage:"УСИЛЕНИЕ УРОНА",shield:"ЩИТ ОТРЯДА",speed:"УСКОРЕНИЕ"};
+  const symbols={x2:"× 2",x3:"× 3",x5:"× 5",x10:"× 10",div2:"÷ 2",damage:"⚔",shield:"◇",speed:"»",size:"⬆"};
+  const labels={x2:"ЕЩЁ БОЙЦЫ",x3:"ЕЩЁ БОЙЦЫ",x5:"РЕДКИЙ БОНУС",x10:"РЕДКИЙ БОНУС",div2:"ПОТЕРЯ БОЙЦОВ",damage:"УСИЛЕНИЕ УРОНА",shield:"ЩИТ ОТРЯДА",speed:"УСКОРЕНИЕ",size:"РОСТ ЮНИТОВ"};
   text(symbols[g.type]||"★",0,-1,35,"#fff",900);
   text(labels[g.type]||(g.moving?"РЕДКИЙ БОНУС":"УСИЛЕНИЕ"),0,23,10,good?"#baf4ff":"#ffd0da",800);
   ctx.restore();
@@ -417,12 +422,10 @@ function drawUnit(m,t) {
   const blue=m.team==="blue", color=blue?(m.kind==="heavy"?"#ffcf72":m.kind==="marksman"?"#b99aff":"#48d9ff"):m.kind==="tank"?"#ffb35d":m.kind==="runner"?"#ff6a9c":"#ff6679";
   const bob=Math.sin(m.phase)*3;
   ctx.save();ctx.translate(m.x,m.y+bob);
-  ctx.shadowColor=color;ctx.shadowBlur=14;
+  const scale=clamp(unitRadius(m)/15,.78,1.8);ctx.scale(scale,scale);
   ctx.fillStyle=blue?"rgba(51,195,255,.18)":"rgba(255,80,113,.18)";
   ctx.beginPath();ctx.ellipse(0,13,16,8,0,0,Math.PI*2);ctx.fill();
-  const body=ctx.createLinearGradient(-10,-13,10,14);
-  body.addColorStop(0,"#fff");body.addColorStop(.28,blue?"#a8f3ff":"#ffd0d0");body.addColorStop(1,color);
-  ctx.fillStyle=body;ctx.beginPath();
+  ctx.fillStyle=blue?"#a8f3ff":"#ffd0d0";ctx.beginPath();
   if(m.kind==="heavy"||m.kind==="tank") ctx.roundRect(-14,-14,28,28,7);
   else ctx.arc(0,0,m.kind==="marksman"?11:12,0,Math.PI*2);
   ctx.fill();
@@ -528,8 +531,8 @@ function draw(t) {
   drawBackground(t);drawFortress(t);
   for(const g of S.gates) drawGate(g,t);
   for(const m of S.mobs) drawUnit(m,t);
-  for(const p of S.particles){
-    ctx.globalAlpha=clamp(p.life/p.max,0,1);ctx.fillStyle=p.color;
+  for(let i=0;i<S.particles.length;i++){
+    const p=S.particles[i];ctx.globalAlpha=clamp(p.life/p.max,0,1);ctx.fillStyle=p.color;
     ctx.beginPath();ctx.arc(p.x,p.y,p.size,0,Math.PI*2);ctx.fill();
   }
   ctx.globalAlpha=1;drawCannon(t);drawHud();ctx.restore();
