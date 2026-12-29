@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - game-overhaul
+      - game-redesign
   pull_request:
     branches:
       - main
