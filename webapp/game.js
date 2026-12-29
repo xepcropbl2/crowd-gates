@@ -65,8 +65,11 @@ async function api(path, body) {
 
 function randType(level) {
   const r = Math.random();
+
+  // На первых уровнях учим базовой механике, затем понемногу добавляем ×3.
+  if (level < 3) return r < 0.55 ? "x2" : "div2";
   if (r < 0.45) return "x2";
-  if (r < 0.70) return level >= 3 ? "x3" : "x2";
+  if (r < 0.60) return "x3";
   return "div2";
 }
 
@@ -78,6 +81,7 @@ function makeGate(x, y) {
     w: 190,
     h: 32,
     type: randType(S.level),
+    divCounter: 0,
   };
 }
 
@@ -98,15 +102,19 @@ function reset(level, startCount = 15) {
   S.level = level;
   S.gates = makeInitialGates();
   S.mobs = [];
-  S.baseHP = 120 + level * 25;
+  // Здоровье базы растёт плавно: уровни становятся длиннее,
+  // но не превращаются в чрезмерно затяжные марафоны.
+  S.baseHP = 120 + level * 15;
   S.baseMaxHP = S.baseHP;
   S.playerHP = 100;
-  S.crowd = startCount + level * 2;
+  // Стартовая толпа усиливается, но рост ограничен для сохранения баланса.
+  S.crowd = startCount + Math.min(24, level * 2);
   S.maxCrowd = S.crowd;
   S.elapsed = 0;
   S.lastShot = 0;
   S.lastRed = 0;
-  S.redRate = Math.max(700, 1600 - level * 80);
+  // Частота волн растёт постепенно и не опускается ниже 900 мс.
+  S.redRate = Math.max(900, 1700 - level * 55);
   S.reward = 0;
   S.divCounter = 0;
   S.reason = "";
@@ -124,13 +132,22 @@ function spawnBlue(x) {
 }
 
 function spawnRed(level) {
-  const n = 1 + Math.floor(level / 3);
-  for (let i = 0; i < n; i++) {
+  // Число противников увеличивается раз в несколько уровней,
+  // а скорость ограничена, чтобы поздняя игра оставалась честной.
+  const n = Math.min(4, 1 + Math.floor(Math.max(0, level - 1) / 4));
+  const redAlive = S.mobs.reduce(
+    (count, mob) => count + (mob.team === "red" && !mob.dead ? 1 : 0),
+    0
+  );
+  const room = Math.max(0, 45 - redAlive);
+  const speed = Math.min(4.2, 2.2 + level * 0.055);
+
+  for (let i = 0; i < Math.min(n, room); i++) {
     S.mobs.push({
       x: 80 + Math.random() * (W - 160),
       y: 95,
       team: "red",
-      speed: 2.4 + level * 0.08,
+      speed,
     });
   }
 }
@@ -178,6 +195,7 @@ function update(dt) {
       minY = g.y;
       g.x = [W * 0.28, W * 0.50, W * 0.72][Math.floor(Math.random() * 3)];
       g.type = randType(S.level);
+      g.divCounter = 0;
       g.id = S.nextGateId++;
     }
   }
@@ -240,8 +258,10 @@ function update(dt) {
             });
           } else if (g.type === "div2") {
             // Реальное деление пополам: каждый второй исчезает
-            S.divCounter += 1;
-            if (S.divCounter % 2 === 0) {
+            // У каждого шлюза собственный счётчик: соседние ÷2
+            // не должны влиять друг на друга.
+            g.divCounter += 1;
+            if (g.divCounter % 2 === 0) {
               m.dead = true;
             }
           }
