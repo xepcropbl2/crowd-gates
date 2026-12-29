@@ -172,8 +172,9 @@ function endRun(win,reason="") {
   finish(win);
 }
 function update(dt) {
+  if(S.state!=="playing") return;
   const k=dt/16.667, now=S.elapsed;
-  S.elapsed += S.state==="playing" ? dt : 0;
+  S.elapsed += dt;
   for(const g of S.gates) {
     g.prevY=g.y; g.y+=1.05*k; g.pulse+=.045*k;
     if(g.moving) g.x=g.baseX+Math.sin(S.elapsed*g.moveRate+g.phase)*g.amplitude;
@@ -188,7 +189,6 @@ function update(dt) {
   }
   for(const p of S.particles) { p.x+=p.vx*k; p.y+=p.vy*k; p.life-=k; p.vx*=.985; p.vy*=.985; }
   S.particles=S.particles.filter(p=>p.life>0);
-  if(S.state!=="playing") return;
 
   const fireDelay=Math.max(72,138-Math.max(0,(S.user?.fire_rate||1)-1)*8);
   if(S.dragging && S.mobs.length<460 && now-S.lastShot>=fireDelay) {
@@ -371,7 +371,7 @@ function drawOverlay() {
   if(S.state==="win"||S.state==="lose"){
     ctx.fillStyle="rgba(2,8,16,.78)";ctx.fillRect(0,0,W,H);
     const win=S.state==="win";
-    panel(34,340,652,600,30,win?"rgba(9,53,57,.98)":"rgba(61,23,42,.98)",win?"rgba(93,245,206,.7)":"rgba(255,113,143,.7)");
+    panel(34,340,652,660,30,win?"rgba(9,53,57,.98)":"rgba(61,23,42,.98)",win?"rgba(93,245,206,.7)":"rgba(255,113,143,.7)");
     text(win?"ПОБЕДА!":"ПОРАЖЕНИЕ",360,405,43,"#fff",950);
     text(win?"КРЕПОСТЬ ПАЛА":"ОБОРОНА НЕ УДЕРЖАЛАСЬ",360,457,17,win?"#a8f5de":"#ffc0cd",800);
     text("+"+S.reward+" МОНЕТ     +"+S.ratingGain+" RP",360,512,22,"#ffe09b",900);
@@ -391,6 +391,8 @@ function drawOverlay() {
     text(hint,360,884,14,"#e0edf4",700);
     panel(150,910,420,38,12,"rgba(255,255,255,.08)","rgba(255,255,255,.15)");
     text("ПРОДОЛЖИТЬ БЕЗ ПОКУПКИ",360,929,13,"#d4e7ef",800);
+    panel(150,958,420,34,11,"rgba(255,255,255,.05)","rgba(255,255,255,.12)");
+    text("В ГЛАВНОЕ МЕНЮ",360,975,12,"#b5d3df",800);
   }
   if(S.toast && performance.now()<S.toastUntil){
     panel(120,340,480,54,15,"rgba(100,30,48,.95)","rgba(255,125,145,.5)");
@@ -478,6 +480,7 @@ canvas.addEventListener("pointerdown",async e=>{
   S.cannonX=clamp(p.x,60,W-60);
   if(S.state==="win"||S.state==="lose"){
     if(S.finishPending||S.upgradeBusy) return;
+    if(p.y>=950&&p.y<=1000){S.state="menu";S.dragging=false;return;}
     if(S.finishError){finish(S.state==="win");return;}
     const cards=[
       {key:"speed",x:62,y:650},{key:"cannon",x:370,y:650},
@@ -490,12 +493,12 @@ canvas.addEventListener("pointerdown",async e=>{
       try{
         const r=await api("/api/upgrade",{choice:chosen.key});
         S.user=r.user;S.coins=r.user.coins;S.rating=r.user.rating||0;
-        clearPausedGame();reset(nextLevel);
+        clearPausedGame();reset(nextLevel);S.state="ready";startRun();
       }catch(err){
         S.upgradeError=err.message==="not enough coins"?"Не хватает монет":"Не удалось купить улучшение";
       }finally{S.upgradeBusy=false;}
     }else{
-      clearPausedGame();reset(nextLevel);
+      clearPausedGame();reset(nextLevel);S.state="ready";startRun();
     }
   }
 },{passive:false});
