@@ -811,7 +811,11 @@ canvas.addEventListener("pointerdown",async e=>{
     if(S.upgradeBusy)return;
     const cards=[{key:"speed",x:62,y:650},{key:"cannon",x:370,y:650},{key:"damage",x:216,y:762}];
     const chosen=cards.find(v=>hit(p.x,p.y,v));
-    if(chosen){S.selectedUpgrade=chosen.key;S.upgradeError="";return;}
+    if(chosen){
+      // If the server committed a choice but the response was lost, only retry that same choice.
+      if(S.pendingUpgradeChoice&&S.pendingUpgradeChoice!==chosen.key)return;
+      S.selectedUpgrade=chosen.key;S.upgradeError="";return;
+    }
     if(p.x>=90&&p.x<=630&&p.y>=895&&p.y<=980&&S.selectedUpgrade){
       S.pendingUpgradeChoice=S.selectedUpgrade;
       if(S.finishPending)return;
