@@ -163,15 +163,6 @@ async def get_user(tg_id: int, username: str | None = None) -> dict:
         return dict(row)
 
 
-async def add_coins(tg_id: int, amount: int):
-    async with aiosqlite.connect(DB_PATH) as db:
-        await db.execute(
-            "UPDATE users SET coins = coins + ? WHERE telegram_id=?",
-            (amount, tg_id),
-        )
-        await db.commit()
-
-
 async def add_run(tg_id: int, level: int, result: str, reward: int):
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute(
