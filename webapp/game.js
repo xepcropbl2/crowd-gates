@@ -27,7 +27,7 @@ const S = {
   finishError: "", upgradeBusy: false, upgradeError: "",
   nextGateId: 1, lastFrame: performance.now(), shake: 0,
   spawnIndex: 0, nextRangedAt: 0,
-  toast: "", toastUntil: 0, boss: null, bossEligible: false, bossSpawned: false
+  toast: "", toastUntil: 0, boss: null, bossEligible: false, bossSpawned: false, bossDefeated: false
 };
 const API = location.origin;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -130,7 +130,7 @@ function reset(level) {
   S.mobs.length = 0; S.particles.length = 0; S.gates = makeGates();
   S.elapsed = 0; S.lastShot = 0; S.lastWave = 0; S.kills = 0;
   S.spawnIndex = 0; S.nextRangedAt = 0; S.nextGateAt = 6200; S.nextGateRow = 3;
-  S.boss=null; S.bossSpawned=false; S.bossEligible=S.level>=2 && (S.level===2 || Math.random()<0.25);
+  S.boss=null; S.bossSpawned=false; S.bossDefeated=false; S.bossEligible=S.level>=2 && (S.level===2 || Math.random()<0.25);
   S.baseMaxHP = 520 + S.level * 55; S.baseHP = S.baseMaxHP;
   S.cannonMaxHP = 220 + Math.max(0,((S.user?.cannon_hp || 1)-1)*20);
   S.cannonHP = S.cannonMaxHP;
@@ -201,7 +201,7 @@ async function finish(win) {
   if(S.finishPending || !S.runId) return;
   S.finishPending=true; S.finishError="";
   try {
-    const r=await api("/api/run/finish",{run_id:S.runId,win,kills:S.kills});
+    const r=await api("/api/run/finish",{run_id:S.runId,win,kills:S.kills,boss_defeated:!!S.bossDefeated});
     S.user=r.user; S.coins=r.user.coins; S.rating=r.user.rating||0;
     S.reward=r.reward||0; S.ratingGain=r.rating_gain||0;
   } catch(e) {
@@ -300,7 +300,7 @@ function update(dt) {
   }
   if(S.bossEligible&&!S.bossSpawned&&S.elapsed>=4500){
     S.bossSpawned=true;
-    S.boss={x:rand(170,550),y:470,phase:rand(0,6.28),hp:110+S.level*38,maxHp:110+S.level*38,
+    S.boss={x:rand(170,550),y:470,phase:rand(0,6.28),hp:260+S.level*55,maxHp:260+S.level*55,
       radius:54,timer:55000,attackAt:0,hitAt:0,flash:0};
     S.toast="ОХОТА НА БОССА!";S.toastUntil=performance.now()+2600;
   }
@@ -381,7 +381,7 @@ function update(dt) {
         }
       }
     }
-    if(b.hp<=0){S.boss=null;S.coins+=Math.min(120,35+S.level*5);S.toast="БОСС ПОБЕЖДЁН! БОНУС "+(35+S.level*5)+" МОНЕТ";S.toastUntil=performance.now()+3600;}
+    if(b.hp<=0){S.boss=null;S.bossDefeated=true;S.toast="БОСС ПОБЕЖДЁН! БОНУС К МОНЕТАМ";S.toastUntil=performance.now()+3600;}
   }
   if(S.elapsed>=S.nextRangedAt){
     S.nextRangedAt=S.elapsed+360;
