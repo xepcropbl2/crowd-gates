@@ -25,12 +25,27 @@ const S = {
   kills: 0, reward: 0, ratingGain: 0, runId: null,
   dragging: false, runStarting: false, finishPending: false, menuSelection: 0,
   finishError: "", upgradeBusy: false, upgradeError: "", selectedUpgrade: null, pendingUpgradeChoice: null,
-  bossRewardChoice: null,
+  bossRewardChoice: null, coinReward:0, shopBusy:false, shopError:"",
+
   nextGateId: 1, lastFrame: performance.now(), shake: 0,
   spawnIndex: 0, nextRangedAt: 0, enemyWaveIndex: 0,
   toast: "", toastUntil: 0, boss: null, bossEligible: false, bossSpawned: false, bossDefeated: false, bossPhase: false, eliteBuff: null
 };
 const API = location.origin;
+const CANNONS = {
+  standard:{name:"СТАНДАРТНАЯ",price:0,damage:1,fire:1,armor:1,desc:"Сбалансированная пушка"},
+  assault:{name:"ШТУРМОВАЯ",price:350,damage:1.20,fire:1.08,armor:1,desc:"+20% урона · +8% скорострельности"},
+  rapid:{name:"СКОРОСТРЕЛЬНАЯ",price:500,damage:1,fire:1.28,armor:.95,desc:"+28% скорострельности"},
+  siege:{name:"ОСАДНАЯ",price:900,damage:1.45,fire:.88,armor:1.15,desc:"+45% урона · +15% брони"},
+  bastion:{name:"БАСТИОН",price:1200,damage:1.15,fire:1,armor:1.55,desc:"+55% брони · +15% урона"}
+};
+function cannonSpec(){return CANNONS[S.user?.selected_cannon]||CANNONS.standard;}
+function weaponStats(){
+  const c=cannonSpec(), damageLevel=1+(Math.max(1,S.user?.damage||1)-1)*.25;
+  const fireLevel=1000/fireDelayFor(Math.max(1,S.user?.fire_rate||1));
+  const baseHp=220+(Math.max(1,S.user?.cannon_hp||1)-1)*20;
+  return {damage:damageLevel*c.damage,fire:fireLevel*c.fire,hp:Math.round(baseHp*c.armor),cannon:c};
+}
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const rand = (a, b) => a + Math.random() * (b - a);
 function fireDelayFor(level) {
@@ -126,7 +141,7 @@ function reset(level) {
   S.boss=null; S.bossSpawned=false; S.bossDefeated=false; S.bossPhase=false;
   S.bossEligible=S.level===2 || (S.level>2 && Math.random()<0.25);
   S.baseMaxHP = 520 + S.level * 55; S.baseHP = S.baseMaxHP;
-  S.cannonMaxHP = 220 + Math.max(0,((S.user?.cannon_hp || 1)-1)*20);
+  S.cannonMaxHP = Math.round((220 + Math.max(0,((S.user?.cannon_hp || 1)-1)*20))*cannonSpec().armor);
   S.cannonHP = S.cannonMaxHP;
   S.reserve = Infinity; // Unlimited stream; holding the screen controls production.
   S.crowd = 0; S.reward = 0; S.ratingGain = 0;
@@ -145,7 +160,7 @@ function spawnBlue(x) {
   const cycle=["assault","assault","marksman","assault","heavy"];
   const kind=cycle[S.spawnIndex++%cycle.length];
   const elite=S.eliteBuff&&S.level<=S.eliteBuff.throughLevel?S.eliteBuff.type:null;
-  const power=(1+Math.max(0,(S.user?.damage||1)-1)*.25)*(elite==="heavy"?1.5:1);
+  const power=(1+Math.max(0,(S.user?.damage||1)-1)*.25)*cannonSpec().damage*(elite==="heavy"?1.5:1);
   const unit={
     x:clamp(x,42,W-42),originX:clamp(x,42,W-42),
     y:H-175,prevY:H-175,team:"blue",kind,
@@ -201,7 +216,7 @@ async function finish(win) {
   try {
     const r=await api("/api/run/finish",{run_id:S.runId,win,kills:S.kills,boss_defeated:!!S.bossDefeated,boss_reward_choice:S.bossRewardChoice});
     S.user=r.user; S.rating=r.user.rating||0;
-    S.eliteBuff=r.user.boss_buff_type?{type:r.user.boss_buff_type,throughLevel:r.user.boss_buff_until_level||0}:null;S.reward=r.reward||0;S.ratingGain=r.rating_gain||0;
+    S.eliteBuff=r.user.boss_buff_type?{type:r.user.boss_buff_type,throughLevel:r.user.boss_buff_until_level||0}:null;S.reward=r.reward||0;S.ratingGain=r.rating_gain||0;S.coinReward=r.coin_reward||0;
     if(win&&S.pendingUpgradeChoice){const choice=S.pendingUpgradeChoice;S.finishPending=false;await applyUpgrade(choice);}
   } catch(e) {
     const detail=String(e?.message||"неизвестная ошибка").slice(0,90);
@@ -238,7 +253,7 @@ async function applyUpgrade(choice){
   S.upgradeBusy=true;S.finishPending=true;S.upgradeError="";S.pendingUpgradeChoice=choice;
   try{
     const r=await api("/api/run/finish",{run_id:S.runId,win:true,kills:S.kills,boss_defeated:!!S.bossDefeated,boss_reward_choice:S.bossRewardChoice,upgrade_choice:choice});
-    S.user=r.user;S.rating=r.user.rating||0;S.reward=r.reward||0;S.ratingGain=r.rating_gain||0;
+    S.user=r.user;S.rating=r.user.rating||0;S.reward=r.reward||0;S.ratingGain=r.rating_gain||0;S.coinReward=r.coin_reward||0;
     S.eliteBuff=r.user.boss_buff_type?{type:r.user.boss_buff_type,throughLevel:r.user.boss_buff_until_level||0}:null;
     S.selectedUpgrade=null;S.pendingUpgradeChoice=null;S.finishError="";S.finishPending=false;
     clearPausedGame();reset(r.user.level||S.level+1);S.state="ready";startRun();
@@ -336,7 +351,7 @@ function update(dt) {
   S.particles=S.particles.filter(p=>p.life>0);
 
   const elite=S.eliteBuff&&S.level<=S.eliteBuff.throughLevel?S.eliteBuff.type:null;
-  const fireDelay=fireDelayFor(S.user?.fire_rate||1)*(elite==="overdrive"?.68:1);
+  const fireDelay=fireDelayFor(S.user?.fire_rate||1)/cannonSpec().fire*(elite==="overdrive"?.68:1);
   if(S.dragging && S.mobs.length<MAX_ACTIVE_UNITS && now-S.lastShot>=fireDelay) {
     S.lastShot=now; spawnBlue(S.cannonX);
   }
@@ -647,6 +662,8 @@ function drawCannon(t) {
 }
 function drawHud() {
   panel(20,178,178,76,18);
+  panel(535,42,150,50,14,"rgba(7,19,34,.88)","rgba(255,215,105,.35)");
+  text("🪙 "+(S.user?.coins||0),610,67,18,"#ffe39b",900);
   text("ВРАЖЕСКАЯ БАЗА",109,199,13,"#b8d7e5",800);
   text(S.bossPhase?"РАЗРУШЕНА":Math.ceil(S.baseHP)+" / "+S.baseMaxHP,109,225,S.bossPhase?16:22,"#fff",900);
   if(!S.bossPhase)bar(36,240,146,5,S.baseHP/S.baseMaxHP,"#4be0bc");
@@ -670,15 +687,52 @@ function drawHud() {
 function drawOverlay() {
   if(S.state==="menu"||S.state==="loading"){
     ctx.fillStyle="rgba(2,9,17,.67)";ctx.fillRect(0,0,W,H);
-    panel(42,360,636,560,30,"rgba(8,28,47,.97)","rgba(85,221,244,.55)");
+    panel(42,320,636,650,30,"rgba(8,28,47,.97)","rgba(85,221,244,.55)");
     text("CROWD",360,430,28,"#75eaff",900);
     text("GATES",360,484,66,"#fff",950);
     text("СОБЕРИ АРМИЮ. ПРОРВИСЬ К КРЕПОСТИ.",360,548,17,"#c6e8f1",800);
     panel(92,630,536,96,20,"#087e9d","#4fe6ff");
     const paused=(()=>{try{return !!localStorage.getItem("crowdGatesPausedV1");}catch(_){return false;}})();
     text(S.state==="loading"?"ПОДКЛЮЧАЕМСЯ...":S.runStarting?"ЗАПУСКАЕМ...":paused?"ВОЗОБНОВИТЬ БОЙ":"НАЧАТЬ ИГРУ",360,678,22,"#fff",900);
-    text("Лучший результат: "+(S.user?.best_level||1)+" этапов",360,790,17,"#b5d3df",700);
-    text("Удерживай экран, чтобы выпускать бойцов",360,825,14,"#8fb5c8",600);
+    text("Лучший результат: "+(S.user?.best_level||1)+" этапов · 🪙 "+(S.user?.coins||0),360,780,16,"#ffe3a2",800);
+    panel(92,820,250,64,16,"rgba(255,255,255,.09)","rgba(130,210,235,.35)");
+    text("ХАРАКТЕРИСТИКИ",217,852,14,"#dff8ff",850);
+    panel(378,820,250,64,16,"rgba(255,255,255,.09)","rgba(255,211,113,.4)");
+    text("МАГАЗИН ПУШЕК",503,852,14,"#ffe3a2",850);
+    text("Удерживай экран, чтобы выпускать бойцов",360,915,13,"#8fb5c8",600);
+  }
+  if(S.state==="stats"){
+    ctx.fillStyle="rgba(2,8,16,.9)";ctx.fillRect(0,0,W,H);
+    panel(34,260,652,760,28,"rgba(8,28,47,.99)","rgba(85,221,244,.55)");
+    const w=weaponStats(),c=w.cannon;
+    text("ХАРАКТЕРИСТИКИ ПУШКИ",360,325,30,"#fff",950);
+    text(c.name,360,375,20,"#7ceaff",900);
+    const rows=[
+      ["УРОН БОЙЦОВ","×"+w.damage.toFixed(2),"база × улучшения × пушка"],
+      ["СКОРОСТРЕЛЬНОСТЬ",w.fire.toFixed(2)+" выстр./сек","с учётом всех усилений"],
+      ["ПРОЧНОСТЬ КРЕПОСТИ",w.hp+" HP","с учётом брони пушки"],
+      ["ПОСТОЯННОЕ УСИЛЕНИЕ УРОНА","ур. "+(S.user?.damage||1),"каждый уровень +25%"],
+      ["СКОРОСТЬ ОГНЯ","ур. "+(S.user?.fire_rate||1),"улучшается после победы"],
+      ["БРОНЯ КРЕПОСТИ","ур. "+(S.user?.cannon_hp||1),"каждый уровень +400 HP"]
+    ];
+    rows.forEach((r,i)=>{const y=425+i*78;panel(65,y,590,64,13,"rgba(255,255,255,.07)","rgba(170,220,240,.2)");text(r[0],85,y+21,13,"#bcd6e4",800,"left");text(r[1],625,y+22,18,"#fff",900,"right");text(r[2],85,y+46,11,"#83a9bd",650,"left");});
+    panel(112,910,496,66,16,"#087e9d","#4fe6ff");text("НАЗАД",360,943,19,"#fff",900);
+  }
+  if(S.state==="shop"){
+    ctx.fillStyle="rgba(2,8,16,.92)";ctx.fillRect(0,0,W,H);
+    panel(30,205,660,820,26,"rgba(8,28,47,.99)","rgba(255,211,113,.55)");
+    text("МАГАЗИН ПУШЕК",360,260,31,"#fff",950);
+    text("ТВОИ МОНЕТЫ: "+(S.user?.coins||0)+" 🪙",360,305,19,"#ffe39b",900);
+    const ids=["standard","assault","rapid","siege","bastion"];
+    ids.forEach((id,i)=>{
+      const item=CANNONS[id],owned=(S.user?.owned_cannons||["standard"]).includes(id),selected=(S.user?.selected_cannon||"standard")===id,y=350+i*112;
+      panel(55,y,610,96,15,selected?"rgba(18,103,116,.42)":"rgba(255,255,255,.07)",selected?"#4fe6ff":"rgba(170,220,240,.22)");
+      text(item.name,78,y+24,16,selected?"#8ff5ff":"#fff",900,"left");
+      text(item.desc,78,y+54,12,"#bdd8e5",650,"left");
+      text(owned?(selected?"ВЫБРАНА":"ВЫБРАТЬ"):(item.price+" 🪙"),625,y+48,13,owned?"#8ff5ff":"#ffe39b",900,"right");
+    });
+    text(S.shopError,360,925,13,"#ff9aaa",750);
+    panel(112,950,496,58,16,"rgba(255,255,255,.08)","rgba(170,220,240,.25)");text("НАЗАД",360,979,18,"#fff",900);
   }
   if(S.state==="paused"){
     ctx.fillStyle="rgba(2,8,16,.82)";ctx.fillRect(0,0,W,H);
@@ -744,6 +798,7 @@ function drawOverlay() {
     text("ЛУЧШИЙ РЕЗУЛЬТАТ: "+Math.max(S.user?.best_level||1,S.level)+" ЭТАПОВ",360,540,14,"#b9e8f4",800);
     text("РЕЙТИНГ +"+S.ratingGain,360,566,15,"#9be9ff",900);
     if(S.reward>0)text("БОНУС БОССА +"+S.reward,360,592,15,"#ffe09b",900);
+    text("МОНЕТЫ +"+S.coinReward,360,610,14,"#ffe39b",900);
     text("ВЫБЕРИ ОДНО УСИЛЕНИЕ ДЛЯ СЛЕДУЮЩЕГО ЭТАПА",360,620,13,"#fff",900);
     const fireLevel=Math.max(1,S.user?.fire_rate||1);
     const fireNow=1000/fireDelayFor(fireLevel);
@@ -827,9 +882,21 @@ canvas.addEventListener("pointerdown",async e=>{
   if(S.state==="menu"){
     if(p.y>=615&&p.y<=740){
       if(restorePausedGame()){resumeGame();return;}
-      // If the previous round ended, continue at the server-saved level.
       reset(S.user?.level||S.level);S.state="ready";S.dragging=false;
       if(!S.runStarting)startRun();return;
+    }
+    if(p.y>=810&&p.y<=890){S.state=p.x<360?"stats":"shop";S.shopError="";return;}
+    return;
+  }
+  if(S.state==="stats"){if(p.y>=900&&p.y<=990)S.state="menu";return;}
+  if(S.state==="shop"){
+    if(p.y>=950&&p.y<=1020){S.state="menu";return;}
+    if(p.y>=350&&p.y<910){
+      const index=Math.floor((p.y-350)/112),id=["standard","assault","rapid","siege","bastion"][index];
+      if(id&&!S.shopBusy){
+        S.shopBusy=true;S.shopError="";
+        api("/api/shop/select",{cannon_id:id}).then(r=>{S.user=r.user;S.shopError="";}).catch(e=>{S.shopError=e.message||"Не удалось купить пушку";}).finally(()=>S.shopBusy=false);
+      }
     }
     return;
   }
