@@ -249,8 +249,9 @@ function previewRunRewards(win){
 function completeStage(win,reason=""){
   const preview=previewRunRewards(win);S.reward=preview.reward;S.ratingGain=preview.ratingGain;
   S.state=win?"win":"lose";S.dragging=false;S.reason=reason;S.bossPhase=false;S.boss=null;S.selectedUpgrade=null;clearPausedGame();
-  // Losses save immediately; a win is committed together with the selected upgrade.
-  if(!win)finish(false);
+  // Commit the result and boss reward immediately. The selected free upgrade is attached
+  // idempotently afterward, so closing the app on the victory screen cannot erase the reward.
+  finish(win);
 }
 function unitRadius(m){
   if(Number.isFinite(m.radius))return m.radius;
@@ -739,7 +740,7 @@ function drawOverlay() {
       text(c.title,c.x+144,c.y+27,15,chosen?"#8ff5ff":"#fff",900);
       text(c.desc,c.x+144,c.y+57,12,"#c0d9e5",650);
     }
-    const hint=S.finishPending?"СОХРАНЯЕМ ПОБЕДУ И УСИЛЕНИЕ...":S.finishError||S.upgradeError||"Выбери усиление и нажми «ПРОДОЛЖИТЬ»";
+    const hint=S.finishPending?"СОХРАНЯЕМ ПОБЕДУ И НАГРАДУ...":S.finishError||S.upgradeError||"Выбери усиление и нажми «ПРОДОЛЖИТЬ»";
     text(hint,360,870,13,"#e0edf4",700);
     panel(112,900,496,66,18,S.selectedUpgrade?"#087e9d":"rgba(255,255,255,.08)",S.selectedUpgrade?"#4fe6ff":"rgba(200,232,245,.25)");
     text(S.upgradeBusy?"ПРИМЕНЯЕМ УСИЛЕНИЕ...":"ПРОДОЛЖИТЬ",360,933,20,S.selectedUpgrade?"#fff":"#91a8b8",900);
