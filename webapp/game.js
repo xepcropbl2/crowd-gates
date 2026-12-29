@@ -16,12 +16,26 @@ ctx.scale(dpr, dpr);
 
 function getGameViewport() {
   const visual = window.visualViewport;
-  const width = Number(tg.viewportWidth) || visual?.width || window.innerWidth;
-  // Telegram's viewport excludes its own Mini App header. Stable height avoids
-  // resizing the game during the expand/collapse animation on iOS.
-  const height = Number(tg.viewportStableHeight) || Number(tg.viewportHeight) ||
-    visual?.height || window.innerHeight;
-  return { width: Math.max(1, width), height: Math.max(1, height) };
+  // On iOS Telegram can briefly report a stable viewport taller than the
+  // actual WKWebView content area. Use the smallest valid measurement so the
+  // 720x1280 canvas can never extend underneath Telegram's own top bar.
+  const widths = [
+    Number(tg.viewportWidth),
+    visual?.width,
+    window.innerWidth,
+    document.documentElement.clientWidth
+  ].filter(v => Number.isFinite(v) && v > 0);
+  const heights = [
+    Number(tg.viewportStableHeight),
+    Number(tg.viewportHeight),
+    visual?.height,
+    window.innerHeight,
+    document.documentElement.clientHeight
+  ].filter(v => Number.isFinite(v) && v > 0);
+  return {
+    width: Math.max(1, Math.min(...widths)),
+    height: Math.max(1, Math.min(...heights))
+  };
 }
 
 function resize() {
