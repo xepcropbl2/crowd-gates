@@ -16,8 +16,7 @@ canvas.width = W * DPR;
 canvas.height = H * DPR;
 ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
 
-const MAX_ACTIVE_UNITS = 300;
-const MAX_BLUE_UNITS = 220;
+const MAX_ACTIVE_UNITS = 460;
 const S = {
   state: "loading", user: null, level: 1, coins: 0, rating: 0,
   cannonX: W / 2, crowd: 18, reserve: 18, mobs: [], gates: [],
@@ -169,7 +168,7 @@ function spawnRed() {
   // Enemy assaults arrive as real waves, not tiny groups.
   const count = Math.min(16,8+Math.floor((S.level-1)*.75));
   const speed = Math.min(4.1,2.25+S.level*.055);
-  for(let i=0;i<count && alive+i<80 && S.mobs.length<MAX_ACTIVE_UNITS;i++){
+  for(let i=0;i<count && alive+i<120 && S.mobs.length<MAX_ACTIVE_UNITS;i++){
     const r=Math.random(), kind=r<.2?"tank":r<.55?"runner":"soldier";
     S.mobs.push({
       x:rand(45,W-45),y:rand(138,168),prevY:150,team:"red",kind,
@@ -293,7 +292,7 @@ function update(dt) {
   S.particles=S.particles.filter(p=>p.life>0);
 
   const fireDelay=Math.max(82,138-Math.max(0,(S.user?.fire_rate||1)-1)*6);
-  if(S.dragging && S.mobs.length<MAX_ACTIVE_UNITS && S.mobs.reduce((n,m)=>n+(m.team==="blue"&&!m.dead?1:0),0)<MAX_BLUE_UNITS && now-S.lastShot>=fireDelay) {
+  if(S.dragging && S.mobs.length<MAX_ACTIVE_UNITS && now-S.lastShot>=fireDelay) {
     S.lastShot=now; spawnBlue(S.cannonX);
   }
   const waveDelay=Math.max(1000,1650-S.level*28);
