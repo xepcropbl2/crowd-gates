@@ -300,14 +300,15 @@ function update(dt) {
   }
   if(S.bossEligible&&!S.bossSpawned&&S.elapsed>=4500){
     S.bossSpawned=true;
-    S.boss={x:rand(170,550),y:470,phase:rand(0,6.28),hp:260+S.level*55,maxHp:260+S.level*55,
-      radius:54,timer:55000,attackAt:0,hitAt:0,flash:0};
+    S.boss={x:rand(170,550),y:470,targetX:rand(90,630),targetY:rand(300,880),nextMoveAt:S.elapsed+900,
+      hp:260+S.level*55,maxHp:260+S.level*55,radius:54,timer:55000,attackAt:0,hitAt:0,flash:0};
     S.toast="ОХОТА НА БОССА!";S.toastUntil=performance.now()+2600;
   }
   if(S.boss){
-    const b=S.boss;b.timer-=dt;b.phase+=dt*.001;
-    b.x=clamp(360+Math.sin(b.phase*.83)*205,95,625);
-    b.y=470+Math.sin(b.phase*1.37)*155;
+    const b=S.boss;b.timer-=dt;
+    if(S.elapsed>=b.nextMoveAt){b.targetX=rand(90,630);b.targetY=rand(300,880);b.nextMoveAt=S.elapsed+rand(900,1700);}
+    const move=1-Math.exp(-dt*.00105);
+    b.x+=(b.targetX-b.x)*move;b.y+=(b.targetY-b.y)*move;
     b.flash=Math.max(0,b.flash-dt);
     if(b.timer<=0){S.boss=null;S.toast="БОСС СКРЫЛСЯ. ЭТАП ПРОДОЛЖАЕТСЯ";S.toastUntil=performance.now()+2600;}
   }
@@ -609,7 +610,7 @@ function savePausedGame(){
        nextGateAt:S.nextGateAt,nextGateRow:S.nextGateRow,
       cannonX:S.cannonX,baseHP:S.baseHP,baseMaxHP:S.baseMaxHP,cannonHP:S.cannonHP,cannonMaxHP:S.cannonMaxHP,
       kills:S.kills,mobs:S.mobs.map(m=>({...m,passed:[...(m.passed||[])]})),gates:S.gates,particles:S.particles,
-      coins:S.coins,rating:S.rating};
+      coins:S.coins,rating:S.rating,boss:S.boss,bossEligible:S.bossEligible,bossSpawned:S.bossSpawned,bossDefeated:S.bossDefeated};
     localStorage.setItem("crowdGatesPausedV1",JSON.stringify(snapshot));
   }catch(e){console.warn("Pause save failed",e);}
 }
