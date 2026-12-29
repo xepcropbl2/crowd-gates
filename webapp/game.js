@@ -32,6 +32,10 @@ const S = {
 const API = location.origin;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const rand = (a, b) => a + Math.random() * (b - a);
+function fireDelayFor(level) {
+  const rank=Math.max(0,(Number(level)||1)-1);
+  return Math.max(62,138/Math.pow(1.15,rank));
+}
 
 async function api(path, body) {
   const res = await fetch(API + path, {
@@ -222,7 +226,7 @@ function beginBossPhase(){
   // Remove only attackers. Keep the existing gate course alive for the bonus fight.
   S.mobs=S.mobs.filter(m=>m.team==="blue"&&!m.dead);S.lastWave=S.elapsed;S.lastShot=0;
   const hp=260+S.level*55;
-  S.boss={x:rand(170,550),y:470,targetX:rand(90,630),targetY:rand(300,880),nextMoveAt:S.elapsed+900,hp,maxHp:hp,radius:54,timer:55000,attackAt:0,hitAt:0,flash:0};
+  S.boss={x:rand(170,550),y:500,targetX:rand(90,630),targetY:rand(330,700),nextMoveAt:S.elapsed+900,hp,maxHp:hp,radius:54,timer:55000,attackAt:0,hitAt:0,flash:0};
   S.toast="БОНУСНЫЙ ЭТАП: ОХОТА НА БОССА";S.toastUntil=performance.now()+3600;
 }
 function completeStage(win,reason=""){
@@ -306,7 +310,7 @@ function update(dt) {
   S.particles=S.particles.filter(p=>p.life>0);
 
   const elite=S.eliteBuff&&S.level<=S.eliteBuff.throughLevel?S.eliteBuff.type:null;
-  const fireDelay=Math.max(62,138-Math.max(0,(S.user?.fire_rate||1)-1)*6)*(elite==="overdrive"?.68:1);
+  const fireDelay=fireDelayFor(S.user?.fire_rate||1)*(elite==="overdrive"?.68:1);
   if(S.dragging && S.mobs.length<MAX_ACTIVE_UNITS && now-S.lastShot>=fireDelay) {
     S.lastShot=now; spawnBlue(S.cannonX);
   }
@@ -330,17 +334,9 @@ function update(dt) {
     m.x+=(m.vx||0)*k;m.y+=(m.vy||0)*k;
     const drag=Math.pow(.84,k);m.vx=(m.vx||0)*drag;m.vy=(m.vy||0)*drag;
     if(m.team==="blue"){
-      if(S.bossPhase&&S.boss){
-        // During the bonus round every friendly unit homes in on the moving boss,
-        // instead of continuing toward the already-destroyed enemy base.
-        const dx=S.boss.x-m.x,dy=S.boss.y-m.y;
-        const distance=Math.max(1,Math.hypot(dx,dy));
-        const travel=m.speed*k;
-        m.x+=dx/distance*travel;
-        m.y+=dy/distance*travel;
-      }else{
-        m.y-=m.speed*k;
-      }
+      // Keep normal lane movement during boss combat. Units still cross and activate gates;
+      // the boss is damaged when they naturally pass close to it.
+      m.y-=m.speed*k;
       for(const g of S.gates){
         if(Math.abs(m.y-g.y)>100 || m.passed.has(g.id)) continue;
         const before=m.prevY-g.prevY, after=m.y-g.y;
@@ -405,6 +401,16 @@ function update(dt) {
     const reds=S.mobs.filter(m=>m.team==="red"&&!m.dead);
     for(const unit of S.mobs){
       if(unit.dead||unit.team!=="blue"||unit.kind!=="marksman") continue;
+      if(S.bossPhase&&S.boss){
+        const dx=S.boss.x-unit.x,dy=S.boss.y-unit.y,d=dx*dx+dy*dy;
+        if(d<=unit.range*unit.range&&S.elapsed>=(unit.nextShot||0)){
+          unit.nextShot=S.elapsed+420;
+          S.boss.hp-=unit.damage*.72;
+          S.boss.flash=90;
+          particle((unit.x+S.boss.x)/2,(unit.y+S.boss.y)/2,"#ffe28b",2,1.4);
+        }
+        continue;
+      }
       let target=null,best=unit.range*unit.range;
       for(const enemy of reds){
         const dx=enemy.x-unit.x,dy=enemy.y-unit.y,d=dx*dx+dy*dy;
@@ -598,15 +604,22 @@ function drawOverlay() {
     text("ЭТАП ПРОЙДЕН",360,512,22,"#ffe09b",900);
     text("ЛУЧШИЙ РЕЗУЛЬТАТ: "+Math.max(S.user?.best_level||1,S.level)+" ЭТАПОВ",360,540,14,"#b9e8f4",800);
     text("ВЫБЕРИ ОДНО УСИЛЕНИЕ ДЛЯ СЛЕДУЮЩЕГО ЭТАПА",360,585,14,"#fff",900);
+    const fireLevel=Math.max(1,S.user?.fire_rate||1);
+    const fireNow=1000/fireDelayFor(fireLevel);
+    const fireNext=1000/fireDelayFor(fireLevel+1);
+    const cannonLevel=Math.max(1,S.user?.cannon_hp||1);
+    const cannonNow=220+(cannonLevel-1)*20;
+    const damageLevel=Math.max(1,S.user?.damage||1);
+    const damageNow=1+(damageLevel-1)*.25;
     const cards=[
-      {key:"speed",x:62,y:650,title:"СКОРОСТЬ ПУШКИ",desc:"Выстрелы происходят чаще"},
-      {key:"cannon",x:370,y:650,title:"БРОНЯ БАЗЫ",desc:"+20 ед. прочности пушки"},
-      {key:"damage",x:216,y:762,title:"УРОН ПУШКИ",desc:"+25% урона бойцов"}
+      {key:"speed",x:62,y:650,title:"СКОРОСТЬ ОГНЯ",desc:`В секунду: ${fireNow.toFixed(1)} → ${fireNext.toFixed(1)} выстр.`},
+      {key:"cannon",x:370,y:650,title:"БРОНЯ БАЗЫ",desc:`Прочность: ${cannonNow} → ${cannonNow+20} HP`},
+      {key:"damage",x:216,y:762,title:"УРОН БОЙЦОВ",desc:`Множитель: ×${damageNow.toFixed(2)} → ×${(damageNow+.25).toFixed(2)}`}
     ];
     for(const c of cards){
       panel(c.x,c.y,288,94,17,"rgba(255,255,255,.09)","rgba(200,232,245,.25)");
       text(c.title,c.x+144,c.y+27,15,"#fff",900);
-      text(c.desc,c.x+144,c.y+52,13,"#c0d9e5",600);
+      text(c.desc,c.x+144,c.y+57,12,"#c0d9e5",650);
     }
     const hint=S.finishPending?"СОХРАНЯЕМ РЕЗУЛЬТАТ...":S.finishError||S.upgradeError||"Коснись одного из трёх усилений";
     text(hint,360,884,14,"#e0edf4",700);
