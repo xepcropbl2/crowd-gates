@@ -215,26 +215,33 @@ function beginBossPhase(){
   S.mobs=S.mobs.filter(m=>m.team==="blue"&&!m.dead);S.lastWave=S.elapsed;S.lastShot=0;
   const type=["crusher","hunter","devourer"][(S.level-2)%3];
   const specs={
-    crusher:{hp:620+S.level*22,radius:66,timer:20000,moveEvery:3900,attackEvery:3400,moveRate:.00034},
-    hunter:{hp:560+S.level*20,radius:43,timer:20000,moveEvery:1450,attackEvery:2800,moveRate:.00135},
-    devourer:{hp:600+S.level*22,radius:58,timer:20000,moveEvery:2500,attackEvery:3900,moveRate:.00072}
+    crusher:{hp:3100+S.level*150,radius:66,timer:52000,moveEvery:3900,attackEvery:3900,moveRate:.00034},
+    hunter:{hp:2900+S.level*140,radius:43,timer:52000,moveEvery:1450,attackEvery:3300,moveRate:.00135},
+    devourer:{hp:3200+S.level*145,radius:58,timer:52000,moveEvery:2500,attackEvery:4300,moveRate:.00072}
   };
   const spec=specs[type];
   S.boss={type,x:rand(170,550),y:rand(340,760),targetX:rand(90,630),targetY:rand(330,900),
     nextMoveAt:S.elapsed+spec.moveEvery,moveEvery:spec.moveEvery,moveRate:spec.moveRate,
-    hp:spec.hp,maxHp:spec.hp,radius:spec.radius,timer:spec.timer,attackAt:S.elapsed+1900,
+    hp:spec.hp,maxHp:spec.hp,radius:spec.radius,timer:spec.timer,attackAt:S.elapsed+2400,
     attackEvery:spec.attackEvery,hitAt:0,flash:0,warning:null};
-  S.toast=type==="devourer"?"ПОЖИРАТЕЛЬ! БЕРЕГИ ОТРЯД ОТ ЕГО ЗАТЯГИВАНИЯ":"БОСС НА ПОЛЕ! ВЕДИ ОТРЯД ВРУЧНУЮ";S.toastUntil=performance.now()+3600;
+  S.toast=type==="devourer"?"ПОЖИРАТЕЛЬ! НЕ ДАЙ ЕМУ ПОГЛОТИТЬ ОТРЯД":type==="hunter"?"ОХОТНИК! СЛЕДИ ЗА ЕГО РЫВКАМИ":"РАЗРУШИТЕЛЬ! УХОДИ ОТ УДАРНОЙ ВОЛНЫ";S.toastUntil=performance.now()+4200;
 }
 async function applyUpgrade(choice){
   if(S.upgradeBusy||!choice)return;
-  S.upgradeBusy=true;S.upgradeError="";
-  try{const r=await api("/api/upgrade",{choice});S.user=r.user;S.rating=r.user.rating||0;S.selectedUpgrade=null;S.pendingUpgradeChoice=null;clearPausedGame();reset(S.level+1);S.state="ready";startRun();}
-  catch(err){S.upgradeError="Не удалось применить усиление. Нажми «ПРОДОЛЖИТЬ», чтобы повторить.";console.error(err);}
-  finally{S.upgradeBusy=false;}
+  S.upgradeBusy=true;S.upgradeError="";S.pendingUpgradeChoice=choice;
+  try{
+    const r=await api("/api/run/finish",{run_id:S.runId,win:true,kills:S.kills,boss_defeated:!!S.bossDefeated,upgrade_choice:choice});
+    S.user=r.user;S.rating=r.user.rating||0;S.reward=r.reward||0;S.ratingGain=r.rating_gain||0;
+    S.selectedUpgrade=null;S.pendingUpgradeChoice=null;S.finishError="";S.finishPending=false;
+    clearPausedGame();reset(r.user.level||S.level+1);S.state="ready";startRun();
+  }catch(err){
+    S.upgradeError="Не удалось сохранить победу и усиление. Нажми «ПРОДОЛЖИТЬ», чтобы повторить.";console.error(err);
+  }finally{S.upgradeBusy=false;}
 }
 function completeStage(win,reason=""){
-  S.state=win?"win":"lose";S.dragging=false;S.reason=reason;S.bossPhase=false;S.boss=null;S.selectedUpgrade=null;clearPausedGame();finish(win);
+  S.state=win?"win":"lose";S.dragging=false;S.reason=reason;S.bossPhase=false;S.boss=null;S.selectedUpgrade=null;clearPausedGame();
+  // Losses save immediately; a win is committed together with the selected upgrade.
+  if(!win)finish(false);
 }
 function unitRadius(m){
   if(Number.isFinite(m.radius))return m.radius;
@@ -412,7 +419,7 @@ function update(dt) {
         m.dead=true;
         if(S.bossPhase&&S.boss){
           // Troops that cross the enemy line damage the fortress or contribute to the boss assault.
-          S.boss.hp-=Math.max(.7,m.damage||1)*.48;
+          S.boss.hp-=Math.min(1.8,Math.max(.7,m.damage||1)*.12);
           S.boss.flash=100;
           particle(m.x,150,"#ffd36e",3,1.8);
         }else{
@@ -439,11 +446,13 @@ function update(dt) {
     for(const unit of S.mobs){
       if(unit.dead||unit.team!=="blue")continue;
       const dx=unit.x-b.x,dy=unit.y-b.y;
-      const attackRadius=b.radius+unitRadius(unit)+230;
+      const attackRadius=b.radius+unitRadius(unit)+135;
       if(dx*dx+dy*dy<attackRadius*attackRadius && S.elapsed>=(unit.bossHitAt||0)){
         unit.bossHitAt=S.elapsed+(unit.kind==="marksman"?360:400);
         const typeBonus=unit.kind==="marksman"?1.35:unit.kind==="heavy"?1.2:1;
-        b.hp-=Math.max(.8,unit.damage||1)*4.5*typeBonus;
+        const attackers=S.mobs.reduce((n,m)=>n+(!m.dead&&m.team==="blue"&&((m.x-b.x)**2+(m.y-b.y)**2<(b.radius+unitRadius(m)+135)**2)?1:0),0);
+        const squadDps=clamp(48+attackers*.48,48,105);
+        b.hp-=squadDps/Math.max(1,attackers)*.42*typeBonus;
         b.flash=90;particle((unit.x+b.x)/2,(unit.y+b.y)/2,"#ffd36e",2,1.8);
       }
     }
@@ -692,7 +701,7 @@ function drawOverlay() {
     ctx.fillStyle="rgba(2,8,16,.78)";ctx.fillRect(0,0,W,H);
     panel(34,340,652,660,30,"rgba(9,53,57,.98)","rgba(93,245,206,.7)");
     text("ПОБЕДА!",360,405,43,"#fff",950);
-    text("КРЕПОСТЬ ПАЛА",360,457,17,"#a8f5de",800);
+    text("ВРАЖЕСКАЯ БАЗА УНИЧТОЖЕНА",360,457,17,"#a8f5de",800);
     text("ЭТАП ПРОЙДЕН",360,512,22,"#ffe09b",900);
     text("ЛУЧШИЙ РЕЗУЛЬТАТ: "+Math.max(S.user?.best_level||1,S.level)+" ЭТАПОВ",360,540,14,"#b9e8f4",800);
     text("ВЫБЕРИ ОДНО УСИЛЕНИЕ ДЛЯ СЛЕДУЮЩЕГО ЭТАПА",360,585,14,"#fff",900);
@@ -714,7 +723,7 @@ function drawOverlay() {
       text(c.title,c.x+144,c.y+27,15,chosen?"#8ff5ff":"#fff",900);
       text(c.desc,c.x+144,c.y+57,12,"#c0d9e5",650);
     }
-    const hint=S.finishPending?"СОХРАНЯЕМ РЕЗУЛЬТАТ...":S.finishError||S.upgradeError||"Выбери усиление и нажми «ПРОДОЛЖИТЬ»";
+    const hint=S.finishPending?"СОХРАНЯЕМ ПОБЕДУ И УСИЛЕНИЕ...":S.finishError||S.upgradeError||"Выбери усиление и нажми «ПРОДОЛЖИТЬ»";
     text(hint,360,870,13,"#e0edf4",700);
     panel(112,900,496,66,18,S.selectedUpgrade?"#087e9d":"rgba(255,255,255,.08)",S.selectedUpgrade?"#4fe6ff":"rgba(200,232,245,.25)");
     text(S.upgradeBusy?"ПРИМЕНЯЕМ УСИЛЕНИЕ...":"ПРОДОЛЖИТЬ",360,933,20,S.selectedUpgrade?"#fff":"#91a8b8",900);
