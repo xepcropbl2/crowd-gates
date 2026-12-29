@@ -13,6 +13,7 @@ on:
       - gate-upgrade-balance
       - stats-bot-and-loss-reset
       - bot-menu-idempotent-callback
+      - unit-physics-collisions
   pull_request:
     branches:
       - main
