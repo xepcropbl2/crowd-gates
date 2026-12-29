@@ -42,7 +42,6 @@ const S = {
   reward: 0,
   user: null,
   nextGateId: 1,
-  divCounter: 0,
   reason: "",
   dragging: false,
   lastT: performance.now(),
@@ -116,7 +115,6 @@ function reset(level, startCount = 15) {
   // Частота волн растёт постепенно и не опускается ниже 900 мс.
   S.redRate = Math.max(900, 1700 - level * 55);
   S.reward = 0;
-  S.divCounter = 0;
   S.reason = "";
   S.state = "ready";
 }
