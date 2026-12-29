@@ -386,8 +386,10 @@ function update(dt) {
     const drag=Math.pow(.84,k);m.vx=(m.vx||0)*drag;m.vy=(m.vy||0)*drag;
     if(m.team==="blue"){
       // During boss combat, troops naturally converge on the boss from their chosen spawn positions.
-      m.y-=m.speed*k;
-      if(S.bossPhase&&S.boss)m.x+=(S.boss.x-m.x)*(1-Math.pow(.9965,k));
+      if(S.bossPhase&&S.boss){
+        const dx=S.boss.x-m.x,dy=S.boss.y-m.y,d=Math.max(1,Math.hypot(dx,dy));
+        m.x+=(dx/d)*m.speed*k;m.y+=(dy/d)*m.speed*k;
+      }else m.y-=m.speed*k;
       for(const g of S.gates){
         if(Math.abs(m.y-g.y)>100 || m.passed.has(g.id)) continue;
         const before=m.prevY-g.prevY, after=m.y-g.y;
