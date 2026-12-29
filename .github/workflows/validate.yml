@@ -17,6 +17,7 @@ on:
       - performance-gates-bosses
       - bosses-stage-leaderboard
       - boss-after-victory
+      - boss-round-combat-fix
   pull_request:
     branches:
       - main

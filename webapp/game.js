@@ -219,7 +219,8 @@ function endRun(win,reason="") {
 }
 function beginBossPhase(){
   S.bossSpawned=true;S.bossPhase=true;S.bossDefeated=false;S.dragging=false;
-  S.mobs=S.mobs.filter(m=>m.team==="blue"&&!m.dead);S.gates=[];S.lastWave=S.elapsed;S.lastShot=0;
+  // Remove only attackers. Keep the existing gate course alive for the bonus fight.
+  S.mobs=S.mobs.filter(m=>m.team==="blue"&&!m.dead);S.lastWave=S.elapsed;S.lastShot=0;
   const hp=260+S.level*55;
   S.boss={x:rand(170,550),y:470,targetX:rand(90,630),targetY:rand(300,880),nextMoveAt:S.elapsed+900,hp,maxHp:hp,radius:54,timer:55000,attackAt:0,hitAt:0,flash:0};
   S.toast="БОНУСНЫЙ ЭТАП: ОХОТА НА БОССА";S.toastUntil=performance.now()+3600;
@@ -294,14 +295,13 @@ function update(dt) {
   if(S.state!=="playing") return;
   const k=dt/16.667, now=S.elapsed;
   S.elapsed += dt;
-  if(!S.bossPhase){
-    for(const g of S.gates) {
-      g.prevY=g.y; g.y+=1.05*k; g.pulse+=.045*k;
-      if(g.moving) g.x=g.baseX+Math.sin(S.elapsed*g.moveRate+g.phase)*g.amplitude;
-    }
-    S.gates=S.gates.filter(g=>g.y<=H+100);
-    while(S.elapsed>=S.nextGateAt){S.gates.push(...makeGateRow(290,S.nextGateRow++));S.nextGateAt+=6200;}
+  // Gates remain active during the boss round: troops can still gain multipliers and tactical buffs.
+  for(const g of S.gates) {
+    g.prevY=g.y; g.y+=1.05*k; g.pulse+=.045*k;
+    if(g.moving) g.x=g.baseX+Math.sin(S.elapsed*g.moveRate+g.phase)*g.amplitude;
   }
+  S.gates=S.gates.filter(g=>g.y<=H+100);
+  while(S.elapsed>=S.nextGateAt){S.gates.push(...makeGateRow(290,S.nextGateRow++));S.nextGateAt+=6200;}
   for(const p of S.particles) { p.x+=p.vx*k; p.y+=p.vy*k; p.life-=k; p.vx*=.985; p.vy*=.985; }
   S.particles=S.particles.filter(p=>p.life>0);
 
@@ -330,7 +330,17 @@ function update(dt) {
     m.x+=(m.vx||0)*k;m.y+=(m.vy||0)*k;
     const drag=Math.pow(.84,k);m.vx=(m.vx||0)*drag;m.vy=(m.vy||0)*drag;
     if(m.team==="blue"){
-      m.y-=m.speed*k;
+      if(S.bossPhase&&S.boss){
+        // During the bonus round every friendly unit homes in on the moving boss,
+        // instead of continuing toward the already-destroyed enemy base.
+        const dx=S.boss.x-m.x,dy=S.boss.y-m.y;
+        const distance=Math.max(1,Math.hypot(dx,dy));
+        const travel=m.speed*k;
+        m.x+=dx/distance*travel;
+        m.y+=dy/distance*travel;
+      }else{
+        m.y-=m.speed*k;
+      }
       for(const g of S.gates){
         if(Math.abs(m.y-g.y)>100 || m.passed.has(g.id)) continue;
         const before=m.prevY-g.prevY, after=m.y-g.y;
@@ -356,7 +366,7 @@ function update(dt) {
           }
         }
       }
-      if(m.y<145){m.dead=true;S.baseHP-=3*(m.damage||1);if(S.mobs.length<100)particle(m.x,150,"#4ee5c1",3,1.5);if(S.baseHP<=0){endRun(true);return;}}
+      if(!S.bossPhase&&m.y<145){m.dead=true;S.baseHP-=3*(m.damage||1);if(S.mobs.length<100)particle(m.x,150,"#4ee5c1",3,1.5);if(S.baseHP<=0){endRun(true);return;}}
     } else {
       m.y+=m.speed*k;
       if(m.y>H-168){m.dead=true;S.cannonHP-=m.damage?m.damage*8:(m.kind==="tank"?18:10);S.shake=8;if(S.mobs.length<100)particle(m.x,H-165,"#ff5876",6,2.5);if(S.cannonHP<=0){endRun(false,"Оборона прорвана");return;}}
@@ -510,7 +520,7 @@ function drawHud() {
   panel(20,178,178,76,18);text("ВРАЖЕСКАЯ БАЗА",109,199,13,"#b8d7e5",800);text(Math.ceil(S.baseHP)+" / "+S.baseMaxHP,109,225,22,"#fff",900);bar(36,240,146,5,S.baseHP/S.baseMaxHP,"#4be0bc");
   panel(522,178,178,76,18);text("НАША КРЕПОСТЬ",611,199,13,"#b8d7e5",800);text(Math.ceil(S.cannonHP)+" / "+S.cannonMaxHP,611,225,22,"#fff",900);bar(538,240,146,5,S.cannonHP/S.cannonMaxHP,"#4bd9ff");
   panel(220,174,280,50,16,"rgba(7,19,34,.9)","rgba(123,209,235,.25)");
-  text("ЭТАП "+S.level,360,199,17,"#fff",900);
+  text(S.bossPhase?"БОСС-РАУНД · ЭТАП "+S.level:"ЭТАП "+S.level,360,199,S.bossPhase?14:17,"#fff",900);
   panel(24,270,672,56,16,"rgba(7,19,34,.72)","rgba(123,209,235,.13)");
   text("◈ "+S.coins,112,298,19,"#ffd783",900);
   text("БОЙЦЫ  "+S.mobs.filter(m=>m.team==="blue").length,360,298,16,"#bfeeff",800);
