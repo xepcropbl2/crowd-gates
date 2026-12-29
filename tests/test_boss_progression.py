@@ -12,7 +12,7 @@ class BossProgressionTests(unittest.TestCase):
         self.assertIn("b.recoverUntil=S.elapsed+900", game)
 
     def test_boss_time_to_defeat_stays_inside_bonus_round_at_milestones(self):
-        for level in (2, 10, 25, 50, 75, 100):
+        for level in range(2, 101):
             base_hp = 1700 + level * 45 + math.pow(level, 1.15) * 8
             hp = base_hp * 1.12  # toughest boss: Crusher
             for attackers in (30, 60, 120):
