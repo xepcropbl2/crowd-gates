@@ -14,14 +14,34 @@ canvas.width = W * dpr;
 canvas.height = H * dpr;
 ctx.scale(dpr, dpr);
 
+function getGameViewport() {
+  const visual = window.visualViewport;
+  const width = Number(tg.viewportWidth) || visual?.width || window.innerWidth;
+  // Telegram's viewport excludes its own Mini App header. Stable height avoids
+  // resizing the game during the expand/collapse animation on iOS.
+  const height = Number(tg.viewportStableHeight) || Number(tg.viewportHeight) ||
+    visual?.height || window.innerHeight;
+  return { width: Math.max(1, width), height: Math.max(1, height) };
+}
+
 function resize() {
-  const s = Math.min(window.innerWidth / W, window.innerHeight / H);
+  const viewport = getGameViewport();
+  document.documentElement.style.setProperty("--tg-viewport-height", viewport.height + "px");
+  const s = Math.min(viewport.width / W, viewport.height / H);
   canvas.style.width = (W * s) + "px";
   canvas.style.height = (H * s) + "px";
 }
+
 resize();
 window.addEventListener("resize", resize);
-window.addEventListener("orientationchange", () => setTimeout(resize, 100));
+window.addEventListener("orientationchange", () => setTimeout(resize, 150));
+window.visualViewport?.addEventListener("resize", resize);
+tg.onEvent?.("viewportChanged", resize);
+tg.onEvent?.("safeAreaChanged", resize);
+tg.onEvent?.("contentSafeAreaChanged", resize);
+// Telegram reports the final stable viewport after its expand animation.
+setTimeout(resize, 150);
+setTimeout(resize, 450);
 
 const S = {
   state: "ready", // ready | playing | win | lose
