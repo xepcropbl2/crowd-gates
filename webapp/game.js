@@ -215,13 +215,13 @@ function endRun(win,reason="") {
 }
 function beginBossPhase(){
   S.bossSpawned=true;S.bossPhase=true;S.bossDefeated=false;S.dragging=false;
-  // Remove only attackers. Keep the existing gate course alive for the bonus fight.
+  // Clear enemy attackers but keep friendly troops and the open-field gate course for the boss fight.
   S.mobs=S.mobs.filter(m=>m.team==="blue"&&!m.dead);S.lastWave=S.elapsed;S.lastShot=0;
   const type=["crusher","hunter","devourer"][(S.level-2)%3];
   const specs={
-    crusher:{hp:920+S.level*90,radius:66,timer:82000,moveEvery:3000,attackEvery:3400,moveRate:.00048},
-    hunter:{hp:520+S.level*65,radius:43,timer:70000,moveEvery:620,attackEvery:2800,moveRate:.0032},
-    devourer:{hp:760+S.level*80,radius:58,timer:78000,moveEvery:2200,attackEvery:3900,moveRate:.00115}
+    crusher:{hp:980+S.level*35,radius:66,timer:20000,moveEvery:3900,attackEvery:3400,moveRate:.00034},
+    hunter:{hp:900+S.level*30,radius:43,timer:20000,moveEvery:1450,attackEvery:2800,moveRate:.00135},
+    devourer:{hp:940+S.level*32,radius:58,timer:20000,moveEvery:2500,attackEvery:3900,moveRate:.00072}
   };
   const spec=specs[type];
   S.boss={type,x:rand(170,550),y:rand(340,760),targetX:rand(90,630),targetY:rand(330,900),
@@ -369,7 +369,7 @@ function update(dt) {
     if(!b.warning&&S.elapsed>=b.attackAt){
       if(b.type==="crusher")b.warning={kind:"slam",x:b.x,y:b.y,radius:235,damage:2,until:S.elapsed+950};
       else if(b.type==="hunter")b.warning={kind:"dash",fromX:b.x,fromY:b.y,toX:rand(80,640),toY:rand(280,900),until:S.elapsed+560};
-      else b.warning={kind:"pull",x:b.x,y:b.y,radius:260,damage:1.35,until:S.elapsed+1050};
+      else b.warning={kind:"slam",x:b.x,y:b.y,radius:205,damage:1.6,until:S.elapsed+850};
     }
     if(b.timer<=0){completeStage(false,"Время боя с боссом истекло");return;}
   }
@@ -385,11 +385,8 @@ function update(dt) {
     m.x+=(m.vx||0)*k;m.y+=(m.vy||0)*k;
     const drag=Math.pow(.84,k);m.vx=(m.vx||0)*drag;m.vy=(m.vy||0)*drag;
     if(m.team==="blue"){
-      // During boss combat, troops naturally converge on the boss from their chosen spawn positions.
-      if(S.bossPhase&&S.boss){
-        const dx=S.boss.x-m.x,dy=S.boss.y-m.y,d=Math.max(1,Math.hypot(dx,dy));
-        m.x+=(dx/d)*m.speed*k;m.y+=(dy/d)*m.speed*k;
-      }else m.y-=m.speed*k;
+      // Troops never home in on bosses: they keep moving in the direction set by the player.
+      m.y-=m.speed*k;
       for(const g of S.gates){
         if(Math.abs(m.y-g.y)>100 || m.passed.has(g.id)) continue;
         const before=m.prevY-g.prevY, after=m.y-g.y;
@@ -441,12 +438,17 @@ function update(dt) {
   solveUnitCollisions(k);
   if(S.boss){
     const b=S.boss;
+    // Every nearby troop attacks independently; one unit no longer blocks the whole squad's damage.
+    // The wider attack radius lets troops strike while continuing straight ahead, without homing.
     for(const unit of S.mobs){
       if(unit.dead||unit.team!=="blue")continue;
-      const dx=unit.x-b.x,dy=unit.y-b.y,rr=b.radius+unitRadius(unit);
-      if(dx*dx+dy*dy<rr*rr && S.elapsed>=b.hitAt){
-        b.hp-=Math.max(.7,unit.damage||1)*1.35;b.hitAt=S.elapsed+110;
-        b.flash=90;particle(unit.x,unit.y,"#ffd36e",2,1.5);
+      const dx=unit.x-b.x,dy=unit.y-b.y;
+      const attackRadius=b.radius+unitRadius(unit)+112;
+      if(dx*dx+dy*dy<attackRadius*attackRadius && S.elapsed>=(unit.bossHitAt||0)){
+        unit.bossHitAt=S.elapsed+(unit.kind==="marksman"?440:520);
+        const typeBonus=unit.kind==="marksman"?1.35:unit.kind==="heavy"?1.2:1;
+        b.hp-=Math.max(.8,unit.damage||1)*2.15*typeBonus;
+        b.flash=90;particle((unit.x+b.x)/2,(unit.y+b.y)/2,"#ffd36e",2,1.8);
       }
     }
     if(S.elapsed>=b.attackAt){
@@ -634,7 +636,7 @@ function drawHud() {
   text("УБИЙСТВА  "+S.kills,600,298,16,"#ff9aaa",800);
   if(S.boss){
     panel(145,108,430,54,14,"rgba(62,23,37,.94)","rgba(255,116,132,.75)");
-    const bossNames={crusher:"РАЗРУШИТЕЛЬ · УДАР ПО ПЛОЩАДИ",hunter:"ОХОТНИК · СКОРОСТНЫЕ РЫВКИ",devourer:"ПОЖИРАТЕЛЬ · ЗАТЯГИВАЕТ ОТРЯД"};
+    const bossNames={crusher:"РАЗРУШИТЕЛЬ · УДАР ПО ПЛОЩАДИ",hunter:"ОХОТНИК · СКОРОСТНЫЕ РЫВКИ",devourer:"ПОЖИРАТЕЛЬ · УДАРНАЯ ВОЛНА"};
     text(bossNames[S.boss.type]+" · "+Math.ceil(S.boss.timer/1000)+" СЕК",360,125,12,"#ffd1d8",900);
     bar(165,147,390,7,S.boss.hp/S.boss.maxHp,"#ff637f");
   }
