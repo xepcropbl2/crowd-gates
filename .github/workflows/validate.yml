@@ -12,6 +12,7 @@ on:
       - continuous-tactical-gates
       - gate-upgrade-balance
       - stats-bot-and-loss-reset
+      - bot-menu-idempotent-callback
   pull_request:
     branches:
       - main

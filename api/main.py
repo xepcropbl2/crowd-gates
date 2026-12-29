@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from aiogram import Bot, Dispatcher
 from aiogram.filters import CommandStart
 from aiogram import F
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import (
     Message,
     CallbackQuery,
@@ -313,7 +314,12 @@ async def menu_callback(callback: CallbackQuery):
             answer = await players_text()
         else:
             answer = await game_stats_text()
-        await callback.message.edit_text(answer, reply_markup=main_menu_keyboard())
+        try:
+            await callback.message.edit_text(answer, reply_markup=main_menu_keyboard())
+        except TelegramBadRequest as exc:
+            # Telegram returns this when the user taps the currently displayed section again.
+            if "message is not modified" not in str(exc).lower():
+                raise
     except Exception:
         logger.exception("Bot menu callback failed")
         await callback.message.answer("Не удалось загрузить раздел. Попробуй ещё раз.", reply_markup=main_menu_keyboard())
