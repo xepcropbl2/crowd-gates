@@ -24,7 +24,7 @@ const S = {
   baseHP: 520, baseMaxHP: 520, cannonHP: 220, cannonMaxHP: 220,
   kills: 0, reward: 0, ratingGain: 0, runId: null,
   dragging: false, runStarting: false, finishPending: false, menuSelection: 0,
-  finishError: "", upgradeBusy: false, upgradeError: "",
+  finishError: "", upgradeBusy: false, upgradeError: "", selectedUpgrade: null, pendingUpgradeChoice: null,
   nextGateId: 1, lastFrame: performance.now(), shake: 0,
   spawnIndex: 0, nextRangedAt: 0, enemyWaveIndex: 0,
   toast: "", toastUntil: 0, boss: null, bossEligible: false, bossSpawned: false, bossDefeated: false, bossPhase: false, eliteBuff: null
@@ -35,33 +35,6 @@ const rand = (a, b) => a + Math.random() * (b - a);
 function fireDelayFor(level) {
   const rank=Math.max(0,(Number(level)||1)-1);
   return Math.max(58,260/Math.pow(1.12,rank));
-}
-const ROUTE_LANES=[105,275,445,615];
-function routeLaneX(route) {
-  return ROUTE_LANES[clamp(Math.round(route),0,ROUTE_LANES.length-1)];
-}
-function routeIndexForX(x) {
-  let best=0,dist=Infinity;
-  for(let i=0;i<ROUTE_LANES.length;i++){
-    const d=Math.abs(x-ROUTE_LANES[i]);
-    if(d<dist){dist=d;best=i;}
-  }
-  return best;
-}
-function routeXAt(route,y,originX=360) {
-  const lane=routeLaneX(route),progress=clamp((980-y)/760,0,1);
-  if(y>=980) {
-    const t=clamp((1105-y)/125,0,1),e=t*t*(3-2*t);
-    return originX+(lane-originX)*e;
-  }
-  if(y<=220) {
-    const t=clamp((220-y)/75,0,1),e=t*t*(3-2*t);
-    return lane+(360-lane)*e;
-  }
-  const fade=Math.sin(progress*Math.PI);
-  const weave=(Math.sin(progress*Math.PI*2+route*.82)*25+
-    Math.sin(progress*Math.PI*4+route*1.17)*10)*fade;
-  return lane+weave;
 }
 
 async function api(path, body) {
@@ -132,15 +105,16 @@ function tacticalGateType() {
 }
 function makeGateRow(y,index) {
   const rowId="row"+index;
-  const types=[gateType(),gateType(),tacticalGateType(),tacticalGateType()];
-  for(let i=types.length-1;i>0;i--){
-    const j=Math.floor(Math.random()*(i+1));
-    [types[i],types[j]]=[types[j],types[i]];
+  const types=[gateType(),gateType(),tacticalGateType()];
+  for(let i=types.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[types[i],types[j]]=[types[j],types[i]];}
+  const xs=[];
+  for(let i=0;i<3;i++){
+    let x=rand(105,615),tries=0;
+    while(xs.some(v=>Math.abs(v-x)<155)&&tries++<30)x=rand(105,615);
+    if(xs.some(v=>Math.abs(v-x)<145))x=[130,360,590][i];
+    xs.push(x);
   }
-  return ROUTE_LANES.map((_,route)=>makeGate(
-    routeXAt(route,y),y,types[route],
-    {rowId,lane:["A","B","C","D"][route],w:126,route}
-  ));
+  return xs.map((x,i)=>makeGate(x,y,types[i],{rowId,lane:null,w:150}));
 }
 function makeGates() {
   // Three visible decisions at the start; new rows enter at a steady rhythm.
@@ -160,7 +134,7 @@ function reset(level) {
   S.reserve = Infinity; // Unlimited stream; holding the screen controls production.
   S.crowd = 0; S.reward = 0; S.ratingGain = 0;
   S.runId = null; S.runStarting = false; S.finishPending = false;
-  S.finishError = ""; S.upgradeBusy = false; S.upgradeError = "";
+  S.finishError = ""; S.upgradeBusy = false; S.upgradeError = ""; S.selectedUpgrade=null; S.pendingUpgradeChoice=null;
   S.dragging = false; S.shake = 0; S.state = "menu";
 }
 function particle(x,y,color,n=8,power=3) {
@@ -175,7 +149,7 @@ function spawnBlue(x) {
   const elite=S.eliteBuff&&S.level<=S.eliteBuff.throughLevel?S.eliteBuff.type:null;
   const power=(1+Math.max(0,(S.user?.damage||1)-1)*.25)*(elite==="heavy"?1.5:1);
   const unit={
-    x:clamp(x,42,W-42),originX:clamp(x,42,W-42),route:routeIndexForX(clamp(x,42,W-42)),
+    x:clamp(x,42,W-42),originX:clamp(x,42,W-42),
     y:H-175,prevY:H-175,team:"blue",kind,
     speed:rand(6.7,8.2)*(kind==="heavy"?.78:kind==="marksman"?.94:1),
     hp:kind==="heavy"?3:kind==="marksman"?1:2,
@@ -196,15 +170,11 @@ function spawnRed() {
   const scale=1+Math.min(1.8,(S.level-1)*.115);
   const damageScale=1+Math.min(1.5,(S.level-1)*.085);
   const speed=Math.min(5.2,2.25+S.level*.075);
-  const primary=(routeIndexForX(S.cannonX)+S.enemyWaveIndex)%ROUTE_LANES.length;
-  const secondary=(primary+(S.enemyWaveIndex%2?1:3))%ROUTE_LANES.length;
   S.enemyWaveIndex++;
   for(let i=0;i<count&&alive+i<60&&S.mobs.length<MAX_ACTIVE_UNITS;i++){
     const r=Math.random(),kind=r<.2?"tank":r<.55?"runner":"soldier";
-    const route=i<Math.ceil(count*.68)?primary:secondary;
-    const originX=clamp(S.cannonX,42,W-42),y=rand(138,168);
-    S.mobs.push({
-      x:routeXAt(route,y,originX)+rand(-12,12),originX,route,
+    const y=rand(138,168),x=rand(48,W-48),targetX=clamp(S.cannonX+rand(-125,125),48,W-48);
+    S.mobs.push({x,targetX,
       y,prevY:y,team:"red",kind,
       hp:Math.ceil((kind==="tank"?4:kind==="runner"?2:1)*scale),
       maxHp:Math.ceil((kind==="tank"?4:kind==="runner"?2:1)*scale),
@@ -232,11 +202,10 @@ async function finish(win) {
   S.finishPending=true; S.finishError="";
   try {
     const r=await api("/api/run/finish",{run_id:S.runId,win,kills:S.kills,boss_defeated:!!S.bossDefeated});
-    S.user=r.user; S.rating=r.user.rating||0;
-    S.reward=r.reward||0; S.ratingGain=r.rating_gain||0;
+    S.user=r.user; S.rating=r.user.rating||0;S.reward=r.reward||0;S.ratingGain=r.rating_gain||0;
+    if(win&&S.pendingUpgradeChoice){const choice=S.pendingUpgradeChoice;S.finishPending=false;await applyUpgrade(choice);}
   } catch(e) {
-    S.finishError="Не удалось сохранить результат. Нажми, чтобы повторить.";
-    console.error(e);
+    S.finishError="Не удалось сохранить результат. Нажми «ПРОДОЛЖИТЬ», чтобы повторить.";console.error(e);
   } finally { S.finishPending=false; }
 }
 function endRun(win,reason="") {
@@ -248,23 +217,29 @@ function beginBossPhase(){
   S.bossSpawned=true;S.bossPhase=true;S.bossDefeated=false;S.dragging=false;
   // Remove only attackers. Keep the existing gate course alive for the bonus fight.
   S.mobs=S.mobs.filter(m=>m.team==="blue"&&!m.dead);S.lastWave=S.elapsed;S.lastShot=0;
-  const type=["crusher","hunter","artillery"][(S.level-2)%3];
+  const type=["crusher","hunter","devourer"][(S.level-2)%3];
   const specs={
     crusher:{hp:920+S.level*90,radius:66,timer:82000,moveEvery:3000,attackEvery:3400,moveRate:.00048},
     hunter:{hp:520+S.level*65,radius:43,timer:70000,moveEvery:620,attackEvery:2800,moveRate:.0032},
-    artillery:{hp:760+S.level*80,radius:55,timer:78000,moveEvery:3600,attackEvery:2450,moveRate:.0007}
+    devourer:{hp:760+S.level*80,radius:58,timer:78000,moveEvery:2200,attackEvery:3900,moveRate:.00115}
   };
   const spec=specs[type];
-  S.boss={type,x:rand(170,550),y:type==="artillery"?410:500,targetX:rand(90,630),targetY:rand(330,700),
+  S.boss={type,x:rand(170,550),y:rand(340,760),targetX:rand(90,630),targetY:rand(330,900),
     nextMoveAt:S.elapsed+spec.moveEvery,moveEvery:spec.moveEvery,moveRate:spec.moveRate,
     hp:spec.hp,maxHp:spec.hp,radius:spec.radius,timer:spec.timer,attackAt:S.elapsed+1900,
     attackEvery:spec.attackEvery,hitAt:0,flash:0,warning:null};
-  S.toast="БОНУСНЫЙ ЭТАП: ОХОТА НА БОССА";S.toastUntil=performance.now()+3600;
+  S.toast="БОСС НА ПОЛЕ! НАПРАВЬ ОТРЯД НА НЕГО";S.toastUntil=performance.now()+3600;
+}
+async function applyUpgrade(choice){
+  if(S.upgradeBusy||!choice)return;
+  S.upgradeBusy=true;S.upgradeError="";
+  try{const r=await api("/api/upgrade",{choice});S.user=r.user;S.rating=r.user.rating||0;S.selectedUpgrade=null;S.pendingUpgradeChoice=null;clearPausedGame();reset(S.level+1);S.state="ready";startRun();}
+  catch(err){S.upgradeError="Не удалось применить усиление. Нажми «ПРОДОЛЖИТЬ», чтобы повторить.";console.error(err);}
+  finally{S.upgradeBusy=false;}
 }
 function completeStage(win,reason=""){
-  S.state=win?"win":"lose";S.dragging=false;S.reason=reason;S.bossPhase=false;S.boss=null;clearPausedGame();finish(win);
+  S.state=win?"win":"lose";S.dragging=false;S.reason=reason;S.bossPhase=false;S.boss=null;S.selectedUpgrade=null;clearPausedGame();finish(win);
 }
-function chooseBossBonus(type){S.eliteBuff={type,throughLevel:S.level+3};completeStage(true);}
 function unitRadius(m){
   if(Number.isFinite(m.radius))return m.radius;
   return m.kind==="tank"||m.kind==="heavy"?18:m.kind==="runner"?12:15;
@@ -334,7 +309,6 @@ function update(dt) {
   // Gates remain active during the boss round: troops can still gain multipliers and tactical buffs.
   for(const g of S.gates) {
     g.prevY=g.y; g.y+=1.05*k; g.pulse+=.045*k;
-    if(Number.isInteger(g.route))g.x=routeXAt(g.route,g.y);
     if(g.moving) g.x=g.baseX+Math.sin(S.elapsed*g.moveRate+g.phase)*g.amplitude;
   }
   S.gates=S.gates.filter(g=>g.y<=H+100);
@@ -350,22 +324,28 @@ function update(dt) {
   if(S.boss){
     const b=S.boss;b.timer-=dt;b.flash=Math.max(0,b.flash-dt);
     if(S.elapsed>=b.nextMoveAt){
-      if(b.type==="artillery"){b.targetX=rand(150,570);b.targetY=rand(340,470);}
-      else {b.targetX=rand(85,635);b.targetY=rand(300,850);}
+      b.targetX=rand(85,635);b.targetY=rand(330,900);
       b.nextMoveAt=S.elapsed+b.moveEvery;
     }
     const move=1-Math.exp(-dt*b.moveRate);
     b.x+=(b.targetX-b.x)*move;b.y+=(b.targetY-b.y)*move;
     if(b.warning&&S.elapsed>=b.warning.until){
       const w=b.warning;
-      if(w.kind==="slam"||w.kind==="blast"){
+      if(w.kind==="slam"||w.kind==="pull"){
         for(const unit of S.mobs){
           if(unit.dead||unit.team!=="blue")continue;
           const dx=unit.x-w.x,dy=unit.y-w.y;
           if(dx*dx+dy*dy<w.radius*w.radius){
-            if((unit.shield||0)>0)unit.shield--;else unit.hp-=w.damage;
-            const d=Math.max(1,Math.hypot(dx,dy));unit.vx+=dx/d*7;unit.vy+=dy/d*5;
-            particle(unit.x,unit.y,"#ff987e",3,2.5);
+            const d=Math.max(1,Math.hypot(dx,dy));
+            if(w.kind==="pull"){
+              if((unit.shield||0)>0)unit.shield--;else unit.hp-=w.damage;
+              unit.vx-=dx/d*6;unit.vy-=dy/d*6;
+              if(d<b.radius+unitRadius(unit)+18){unit.dead=true;b.hp=Math.min(b.maxHp,b.hp+18);}
+            }else{
+              if((unit.shield||0)>0)unit.shield--;else unit.hp-=w.damage;
+              unit.vx+=dx/d*7;unit.vy+=dy/d*5;
+            }
+            particle(unit.x,unit.y,w.kind==="pull"?"#a58cff":"#ff987e",3,2.5);
             if(unit.hp<=0)unit.dead=true;
           }
         }
@@ -389,11 +369,7 @@ function update(dt) {
     if(!b.warning&&S.elapsed>=b.attackAt){
       if(b.type==="crusher")b.warning={kind:"slam",x:b.x,y:b.y,radius:235,damage:2,until:S.elapsed+950};
       else if(b.type==="hunter")b.warning={kind:"dash",fromX:b.x,fromY:b.y,toX:rand(80,640),toY:rand(280,900),until:S.elapsed+560};
-      else {
-        const counts=ROUTE_LANES.map((_,route)=>S.mobs.filter(m=>!m.dead&&m.team==="blue"&&m.route===route).length);
-        const route=counts.indexOf(Math.max(...counts));
-        b.warning={kind:"blast",x:routeXAt(route,850),y:850,radius:132,damage:2.5,until:S.elapsed+1050};
-      }
+      else b.warning={kind:"pull",x:b.x,y:b.y,radius:260,damage:1.35,until:S.elapsed+1050};
     }
     if(b.timer<=0){completeStage(false,"Время боя с боссом истекло");return;}
   }
@@ -409,13 +385,11 @@ function update(dt) {
     m.x+=(m.vx||0)*k;m.y+=(m.vy||0)*k;
     const drag=Math.pow(.84,k);m.vx=(m.vx||0)*drag;m.vy=(m.vy||0)*drag;
     if(m.team==="blue"){
-      // Keep normal lane movement during boss combat. Units still cross and activate gates;
-      // the boss is damaged when they naturally pass close to it.
-      m.y-=m.speed*k;
-      if(Number.isInteger(m.route)){
-        const targetX=routeXAt(m.route,m.y,m.originX??m.x);
-        m.x+=(targetX-m.x)*(1-Math.pow(.48,k));
-      }
+      // During boss combat, troops naturally converge on the boss from their chosen spawn positions.
+      if(S.bossPhase&&S.boss){
+        const dx=S.boss.x-m.x,dy=S.boss.y-m.y,d=Math.max(1,Math.hypot(dx,dy));
+        m.x+=(dx/d)*m.speed*k;m.y+=(dy/d)*m.speed*k;
+      }else m.y-=m.speed*k;
       for(const g of S.gates){
         if(Math.abs(m.y-g.y)>100 || m.passed.has(g.id)) continue;
         const before=m.prevY-g.prevY, after=m.y-g.y;
@@ -444,7 +418,7 @@ function update(dt) {
       if(m.y<145){
         m.dead=true;
         if(S.bossPhase&&S.boss){
-          // Units keep their lane and gate path, then contribute to the boss assault at the top.
+          // Troops that cross the enemy line damage the fortress or contribute to the boss assault.
           S.boss.hp-=Math.max(.7,m.damage||1)*.48;
           S.boss.flash=100;
           particle(m.x,150,"#ffd36e",3,1.8);
@@ -456,10 +430,8 @@ function update(dt) {
       }
     } else {
       m.y+=m.speed*k;
-      if(Number.isInteger(m.route)){
-        const targetX=routeXAt(m.route,m.y,m.originX??S.cannonX);
-        m.x+=(targetX-m.x)*(1-Math.pow(.48,k));
-      }
+      const targetX=clamp(m.targetX??S.cannonX,42,W-42);
+      m.x+=(targetX-m.x)*(1-Math.pow(.992,k));
       if(m.y>H-168){m.dead=true;S.cannonHP-=m.damage?m.damage*8:(m.kind==="tank"?18:10);S.shake=8;if(S.mobs.length<100)particle(m.x,H-165,"#ff5876",6,2.5);if(S.cannonHP<=0){endRun(false,"Оборона прорвана");return;}}
     }
     m.phase+=.09*k;
@@ -489,7 +461,7 @@ function update(dt) {
         }
       }
     }
-    if(b.hp<=0){S.boss=null;S.bossDefeated=true;S.bossPhase=false;S.mobs=[];S.state="bossReward";S.dragging=false;clearPausedGame();}
+    if(b.hp<=0){S.bossDefeated=true;S.mobs=[];completeStage(true);return;}
   }
   if(S.elapsed>=S.nextRangedAt){
     S.nextRangedAt=S.elapsed+360;
@@ -534,9 +506,7 @@ function drawBackground(t) {
     ctx.strokeStyle="rgba(125,190,205,.07)";ctx.lineWidth=2;
     ctx.beginPath();ctx.moveTo(32,y);ctx.lineTo(688,y);ctx.stroke();
   }
-  ctx.setLineDash([12,20]);ctx.strokeStyle="rgba(109,196,211,.13)";ctx.lineWidth=3;
-  ctx.beginPath();ctx.moveTo(360,165);ctx.lineTo(360,1110);ctx.stroke();ctx.setLineDash([]);
-  for(let x=45;x<720;x+=42){ctx.fillStyle="rgba(118,178,190,.07)";ctx.fillRect(x,160,2,950);}
+  for(let x=45;x<720;x+=84){ctx.fillStyle="rgba(118,178,190,.045)";ctx.fillRect(x,160,2,950);}
   ctx.restore();
   // Side rails and illuminated lane edges.
   const rail=ctx.createLinearGradient(0,0,720,0);
@@ -544,31 +514,6 @@ function drawBackground(t) {
   rail.addColorStop(.92,"rgba(41,210,222,.34)");rail.addColorStop(1,"rgba(41,210,222,0)");
   ctx.fillStyle=rail;ctx.fillRect(0,150,720,970);
   ctx.fillStyle="#102e40";ctx.fillRect(0,150,18,970);ctx.fillRect(702,150,18,970);
-  drawRouteNetwork(t);
-}
-function drawRouteNetwork(t) {
-  const active=routeIndexForX(S.cannonX);
-  ctx.save();
-  for(let route=0;route<ROUTE_LANES.length;route++){
-    const selected=route===active;
-    ctx.beginPath();
-    for(let step=0;step<=32;step++){
-      const y=1120-step*(970/32),x=routeXAt(route,y);
-      if(step===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);
-    }
-    ctx.lineJoin="round";ctx.lineCap="round";
-    ctx.strokeStyle="rgba(2,10,20,.82)";ctx.lineWidth=selected?158:146;ctx.stroke();
-    ctx.strokeStyle=selected?"rgba(49,190,225,.19)":"rgba(75,135,166,.12)";
-    ctx.lineWidth=selected?144:132;ctx.stroke();
-    ctx.setLineDash([20,22]);
-    ctx.strokeStyle=selected?"rgba(126,232,255,.62)":"rgba(146,195,211,.24)";
-    ctx.lineWidth=3;ctx.stroke();ctx.setLineDash([]);
-    const top=routeXAt(route,310),bottom=routeXAt(route,920);
-    ctx.fillStyle=selected?"rgba(91,221,255,.16)":"rgba(151,194,210,.08)";
-    ctx.beginPath();ctx.arc(top,310,8,0,Math.PI*2);ctx.fill();
-    ctx.beginPath();ctx.arc(bottom,920,8,0,Math.PI*2);ctx.fill();
-  }
-  ctx.restore();
 }
 function drawFortress(t) {
   ctx.save();
@@ -615,7 +560,7 @@ function drawBoss(){
     }
     ctx.setLineDash([]);ctx.restore();
   }
-  const colors={crusher:["#a64b37","#ffb06e"],hunter:["#762d68","#ff82c8"],artillery:["#345a91","#82c8ff"]};
+  const colors={crusher:["#a64b37","#ffb06e"],hunter:["#762d68","#ff82c8"],devourer:["#493b86","#b9a2ff"]};
   const color=colors[b.type]||colors.crusher;
   ctx.save();ctx.translate(b.x,b.y);ctx.rotate(b.type==="hunter"?Math.sin(S.elapsed*.006)*.16:0);
   ctx.shadowColor=color[1];ctx.shadowBlur=34;
@@ -626,7 +571,7 @@ function drawBoss(){
   }else if(b.type==="hunter"){
     ctx.moveTo(0,-b.radius*1.35);ctx.lineTo(b.radius*.8,-b.radius*.25);ctx.lineTo(b.radius*1.15,b.radius*.5);ctx.lineTo(0,b.radius*.92);ctx.lineTo(-b.radius*1.15,b.radius*.5);ctx.lineTo(-b.radius*.8,-b.radius*.25);ctx.closePath();
   }else{
-    ctx.roundRect(-b.radius,-b.radius*.78,b.radius*2,b.radius*1.56,14);
+    for(let i=0;i<10;i++){const a=i*Math.PI/5-Math.PI/2,r=b.radius*(i%2?.82:1.16),x=Math.cos(a)*r,y=Math.sin(a)*r;if(!i)ctx.moveTo(x,y);else ctx.lineTo(x,y);}ctx.closePath();
   }
   ctx.fill();ctx.shadowBlur=0;ctx.lineWidth=6;ctx.strokeStyle=color[1];ctx.stroke();
   ctx.fillStyle="#fff0d6";
@@ -637,10 +582,11 @@ function drawBoss(){
     ctx.beginPath();ctx.arc(0,-5,9,0,Math.PI*2);ctx.fill();
     ctx.beginPath();ctx.moveTo(-b.radius*.7,15);ctx.lineTo(0,30);ctx.lineTo(b.radius*.7,15);ctx.stroke();
   }else{
-    ctx.beginPath();ctx.arc(0,0,b.radius*.36,0,Math.PI*2);ctx.fill();
-    ctx.fillStyle="#183a64";ctx.beginPath();ctx.arc(0,0,b.radius*.19,0,Math.PI*2);ctx.fill();
+    ctx.beginPath();ctx.arc(0,0,b.radius*.48,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle="#211b45";ctx.beginPath();ctx.arc(0,0,b.radius*.31,0,Math.PI*2);ctx.fill();
+    ctx.strokeStyle="#e0d4ff";ctx.lineWidth=5;ctx.beginPath();ctx.arc(0,0,b.radius*.58,-.8,2.2);ctx.stroke();
   }
-  const names={crusher:"РАЗРУШИТЕЛЬ",hunter:"ОХОТНИК",artillery:"АРТИЛЛЕРИЯ"};
+  const names={crusher:"РАЗРУШИТЕЛЬ",hunter:"ОХОТНИК",devourer:"ПОЖИРАТЕЛЬ"};
   text(names[b.type],0,-b.radius-24,14,"#fff0d8",950);
   ctx.restore();
 }
@@ -688,7 +634,7 @@ function drawHud() {
   text("УБИЙСТВА  "+S.kills,600,298,16,"#ff9aaa",800);
   if(S.boss){
     panel(145,108,430,54,14,"rgba(62,23,37,.94)","rgba(255,116,132,.75)");
-    const bossNames={crusher:"РАЗРУШИТЕЛЬ · ТЯЖЁЛЫЙ УДАР",hunter:"ОХОТНИК · СКОРОСТНЫЕ РЫВКИ",artillery:"АРТИЛЛЕРИЯ · УДАР ПО ДОРОЖКЕ"};
+    const bossNames={crusher:"РАЗРУШИТЕЛЬ · УДАР ПО ПЛОЩАДИ",hunter:"ОХОТНИК · СКОРОСТНЫЕ РЫВКИ",devourer:"ПОЖИРАТЕЛЬ · ЗАТЯГИВАЕТ ОТРЯД"};
     text(bossNames[S.boss.type]+" · "+Math.ceil(S.boss.timer/1000)+" СЕК",360,125,12,"#ffd1d8",900);
     bar(165,147,390,7,S.boss.hp/S.boss.maxHp,"#ff637f");
   }
@@ -719,15 +665,6 @@ function drawOverlay() {
     panel(112,680,496,72,18,"rgba(255,255,255,.09)","rgba(160,220,240,.3)");
     text("В ГЛАВНОЕ МЕНЮ",360,716,18,"#dff8ff",900);
     text("Текущий раунд сохранён",360,800,15,"#b5d3df",600);
-  }
-  if(S.state==="bossReward"){
-    ctx.fillStyle="rgba(2,8,16,.86)";ctx.fillRect(0,0,W,H);
-    panel(34,300,652,650,30,"rgba(20,35,67,.99)","rgba(123,209,255,.75)");
-    text("БОСС ПОБЕЖДЁН!",360,365,38,"#fff",950);
-    text("ВЫБЕРИ ЭЛИТНЫЙ БОНУС НА СЛЕДУЮЩИЕ 3 ЭТАПА",360,420,14,"#c6e8f5",800);
-    const bonuses=[{type:"overdrive",y:490,title:"ПЕРЕГРУЗКА",desc:"Бойцы выпускаются быстрее"},{type:"heavy",y:620,title:"ТЯЖЁЛЫЕ СНАРЯДЫ",desc:"+50% урона всем бойцам"},{type:"aegis",y:750,title:"ЭГИДА",desc:"Каждый новый боец получает щит"}];
-    for(const b of bonuses){panel(82,b.y,556,100,18,"rgba(255,255,255,.09)","rgba(151,215,245,.38)");text(b.title,360,b.y+34,19,"#fff",900);text(b.desc,360,b.y+68,14,"#c5dce9",650);}
-    text("НАГРАДА ЗА ЭТАП БУДЕТ НА СЛЕДУЮЩЕМ ЭКРАНЕ",360,900,13,"#b5d3df",700);
   }
   if(S.state==="lose"){
     ctx.fillStyle="rgba(2,8,16,.84)";ctx.fillRect(0,0,W,H);
@@ -774,12 +711,15 @@ function drawOverlay() {
       {key:"damage",x:216,y:762,title:"УРОН БОЙЦОВ",desc:`Множитель: ×${damageNow.toFixed(2)} → ×${(damageNow+.25).toFixed(2)}`}
     ];
     for(const c of cards){
-      panel(c.x,c.y,288,94,17,"rgba(255,255,255,.09)","rgba(200,232,245,.25)");
-      text(c.title,c.x+144,c.y+27,15,"#fff",900);
+      const chosen=S.selectedUpgrade===c.key;
+      panel(c.x,c.y,288,94,17,chosen?"rgba(18,103,116,.42)":"rgba(255,255,255,.09)",chosen?"#4fe6ff":"rgba(200,232,245,.25)");
+      text(c.title,c.x+144,c.y+27,15,chosen?"#8ff5ff":"#fff",900);
       text(c.desc,c.x+144,c.y+57,12,"#c0d9e5",650);
     }
-    const hint=S.finishPending?"СОХРАНЯЕМ РЕЗУЛЬТАТ...":S.finishError||S.upgradeError||"Коснись одного из трёх усилений";
-    text(hint,360,884,14,"#e0edf4",700);
+    const hint=S.finishPending?"СОХРАНЯЕМ РЕЗУЛЬТАТ...":S.finishError||S.upgradeError||"Выбери усиление и нажми «ПРОДОЛЖИТЬ»";
+    text(hint,360,870,13,"#e0edf4",700);
+    panel(112,900,496,66,18,S.selectedUpgrade?"#087e9d":"rgba(255,255,255,.08)",S.selectedUpgrade?"#4fe6ff":"rgba(200,232,245,.25)");
+    text(S.upgradeBusy?"ПРИМЕНЯЕМ УСИЛЕНИЕ...":"ПРОДОЛЖИТЬ",360,933,20,S.selectedUpgrade?"#fff":"#91a8b8",900);
   }
   if(S.toast && performance.now()<S.toastUntil){
     panel(120,340,480,54,15,"rgba(100,30,48,.95)","rgba(255,125,145,.5)");
@@ -857,12 +797,6 @@ canvas.addEventListener("pointerdown",async e=>{
     S.cannonX=clamp(p.x,60,W-60);S.dragging=true;return;
   }
   S.cannonX=clamp(p.x,60,W-60);
-  if(S.state==="bossReward"){
-    const options=[{type:"overdrive",y:490},{type:"heavy",y:620},{type:"aegis",y:750}];
-    const choice=options.find(o=>p.y>=o.y&&p.y<=o.y+100);
-    if(choice)chooseBossBonus(choice.type);
-    return;
-  }
   if(S.state==="lose"){
     if(S.finishPending) return;
     if(p.x>=90&&p.x<=630&&p.y>=910&&p.y<=995){
@@ -872,22 +806,16 @@ canvas.addEventListener("pointerdown",async e=>{
     return;
   }
   if(S.state==="win"){
-    if(S.finishPending||S.upgradeBusy) return;
-    if(S.finishError){finish(true);return;}
-    const cards=[
-      {key:"speed",x:62,y:650},{key:"cannon",x:370,y:650},
-      {key:"damage",x:216,y:762}
-    ];
-    const chosen=cards.find(c=>hit(p.x,p.y,c));
-    if(!chosen)return;
-    S.upgradeBusy=true;S.upgradeError="";
-    try{
-      const r=await api("/api/upgrade",{choice:chosen.key});
-      S.user=r.user;S.rating=r.user.rating||0;
-      clearPausedGame();reset(S.level+1);S.state="ready";startRun();
-    }catch(err){
-      S.upgradeError="Не удалось применить усиление. Коснись карточки ещё раз.";
-    }finally{S.upgradeBusy=false;}
+    if(S.upgradeBusy)return;
+    const cards=[{key:"speed",x:62,y:650},{key:"cannon",x:370,y:650},{key:"damage",x:216,y:762}];
+    const chosen=cards.find(v=>hit(p.x,p.y,v));
+    if(chosen){S.selectedUpgrade=chosen.key;S.upgradeError="";return;}
+    if(p.x>=90&&p.x<=630&&p.y>=895&&p.y<=980&&S.selectedUpgrade){
+      S.pendingUpgradeChoice=S.selectedUpgrade;
+      if(S.finishPending)return;
+      if(S.finishError){await finish(true);return;}
+      await applyUpgrade(S.selectedUpgrade);
+    }
   }
 },{passive:false});
 canvas.addEventListener("pointermove",e=>{
