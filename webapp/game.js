@@ -205,7 +205,7 @@ async function finish(win) {
   S.finishPending=true; S.finishError="";
   try {
     const r=await api("/api/run/finish",{run_id:S.runId,win,kills:S.kills,boss_defeated:!!S.bossDefeated});
-    S.user=r.user; S.coins=r.user.coins; S.rating=r.user.rating||0;
+    S.user=r.user; S.coins=0; S.rating=r.user.rating||0;
     S.reward=r.reward||0; S.ratingGain=r.rating_gain||0;
   } catch(e) {
     S.finishError="Не удалось сохранить результат. Нажми, чтобы повторить.";
@@ -522,7 +522,6 @@ function drawHud() {
   panel(220,174,280,50,16,"rgba(7,19,34,.9)","rgba(123,209,235,.25)");
   text(S.bossPhase?"БОСС-РАУНД · ЭТАП "+S.level:"ЭТАП "+S.level,360,199,S.bossPhase?14:17,"#fff",900);
   panel(24,270,672,56,16,"rgba(7,19,34,.72)","rgba(123,209,235,.13)");
-  text("◈ "+S.coins,112,298,19,"#ffd783",900);
   text("БОЙЦЫ  "+S.mobs.filter(m=>m.team==="blue").length,360,298,16,"#bfeeff",800);
   text("УБИЙСТВА  "+S.kills,600,298,16,"#ff9aaa",800);
   if(S.boss){
@@ -596,41 +595,26 @@ function drawOverlay() {
     panel(34,340,652,660,30,"rgba(9,53,57,.98)","rgba(93,245,206,.7)");
     text("ПОБЕДА!",360,405,43,"#fff",950);
     text("КРЕПОСТЬ ПАЛА",360,457,17,"#a8f5de",800);
-    text("+"+S.reward+" МОНЕТ",360,512,22,"#ffe09b",900);
+    text("ЭТАП ПРОЙДЕН",360,512,22,"#ffe09b",900);
     text("ЛУЧШИЙ РЕЗУЛЬТАТ: "+Math.max(S.user?.best_level||1,S.level)+" ЭТАПОВ",360,540,14,"#b9e8f4",800);
-    text("УСИЛЬ ОБОРОНУ ПЕРЕД СЛЕДУЮЩИМ ЭТАПОМ",360,585,15,"#fff",900);
+    text("ВЫБЕРИ ОДНО УСИЛЕНИЕ ДЛЯ СЛЕДУЮЩЕГО ЭТАПА",360,585,14,"#fff",900);
     const cards=[
-      {key:"speed",x:62,y:650,title:"СКОРОСТЬ ВЫПУСКА",desc:"−6 мс между бойцами",cost:upgradeCost("speed")},
-      {key:"cannon",x:370,y:650,title:"ЗАЩИТА БАЗЫ",desc:"+20 ед. прочности",cost:upgradeCost("cannon")},
-      {key:"damage",x:216,y:762,title:"УРОН ОТРЯДА",desc:"+25% урона бойцов",cost:upgradeCost("damage")}
+      {key:"speed",x:62,y:650,title:"СКОРОСТЬ ПУШКИ",desc:"Выстрелы происходят чаще"},
+      {key:"cannon",x:370,y:650,title:"БРОНЯ БАЗЫ",desc:"+20 ед. прочности пушки"},
+      {key:"damage",x:216,y:762,title:"УРОН ПУШКИ",desc:"+25% урона бойцов"}
     ];
     for(const c of cards){
       panel(c.x,c.y,288,94,17,"rgba(255,255,255,.09)","rgba(200,232,245,.25)");
       text(c.title,c.x+144,c.y+27,15,"#fff",900);
       text(c.desc,c.x+144,c.y+52,13,"#c0d9e5",600);
-      text(c.cost+" ◈",c.x+144,c.y+76,14,"#ffdc8c",800);
     }
-    const hint=S.finishPending?"СОХРАНЯЕМ РЕЗУЛЬТАТ...":S.finishError||S.upgradeError||"Выбери улучшение или коснись ниже, чтобы продолжить";
+    const hint=S.finishPending?"СОХРАНЯЕМ РЕЗУЛЬТАТ...":S.finishError||S.upgradeError||"Коснись одного из трёх усилений";
     text(hint,360,884,14,"#e0edf4",700);
-    panel(150,910,420,38,12,"rgba(255,255,255,.08)","rgba(255,255,255,.15)");
-    text("ПРОДОЛЖИТЬ БЕЗ ПОКУПКИ",360,929,13,"#d4e7ef",800);
-    panel(150,958,420,34,11,"rgba(255,255,255,.05)","rgba(255,255,255,.12)");
-    text("В ГЛАВНОЕ МЕНЮ",360,975,12,"#b5d3df",800);
   }
   if(S.toast && performance.now()<S.toastUntil){
     panel(120,340,480,54,15,"rgba(100,30,48,.95)","rgba(255,125,145,.5)");
     text(S.toast,360,367,16,"#fff",800);
   }
-}
-function upgradeCost(key) {
-  const u=S.user||{};
-  const levels={
-    crowd:Math.max(1,Math.floor(((u.start_count||10)-10)/3)+1),
-    speed:Math.max(1,u.fire_rate||1),
-    cannon:Math.max(1,u.cannon_hp||1),
-    damage:Math.max(1,u.damage||1)
-  };
-  return ({crowd:10,speed:15,cannon:12,damage:18}[key])*levels[key];
 }
 function draw(t) {
   ctx.save();
@@ -658,7 +642,7 @@ function savePausedGame(){
        nextGateAt:S.nextGateAt,nextGateRow:S.nextGateRow,
       cannonX:S.cannonX,baseHP:S.baseHP,baseMaxHP:S.baseMaxHP,cannonHP:S.cannonHP,cannonMaxHP:S.cannonMaxHP,
       kills:S.kills,mobs:S.mobs.map(m=>({...m,passed:[...(m.passed||[])]})),gates:S.gates,particles:S.particles,
-      coins:S.coins,rating:S.rating,boss:S.boss,bossEligible:S.bossEligible,bossSpawned:S.bossSpawned,bossDefeated:S.bossDefeated,bossPhase:S.bossPhase,eliteBuff:S.eliteBuff};
+      rating:S.rating,boss:S.boss,bossEligible:S.bossEligible,bossSpawned:S.bossSpawned,bossDefeated:S.bossDefeated,bossPhase:S.bossPhase,eliteBuff:S.eliteBuff};
     localStorage.setItem("crowdGatesPausedV1",JSON.stringify(snapshot));
   }catch(e){console.warn("Pause save failed",e);}
 }
@@ -719,25 +703,21 @@ canvas.addEventListener("pointerdown",async e=>{
   }
   if(S.state==="win"){
     if(S.finishPending||S.upgradeBusy) return;
-    if(p.y>=950&&p.y<=1000){S.state="menu";S.dragging=false;return;}
     if(S.finishError){finish(true);return;}
     const cards=[
       {key:"speed",x:62,y:650},{key:"cannon",x:370,y:650},
       {key:"damage",x:216,y:762}
     ];
     const chosen=cards.find(c=>hit(p.x,p.y,c));
-    if(chosen){
-      S.upgradeBusy=true;S.upgradeError="";
-      try{
-        const r=await api("/api/upgrade",{choice:chosen.key});
-        S.user=r.user;S.coins=r.user.coins;S.rating=r.user.rating||0;
-        clearPausedGame();reset(S.level+1);S.state="ready";startRun();
-      }catch(err){
-        S.upgradeError=err.message==="not enough coins"?"Не хватает монет":"Не удалось купить улучшение";
-      }finally{S.upgradeBusy=false;}
-    }else{
+    if(!chosen)return;
+    S.upgradeBusy=true;S.upgradeError="";
+    try{
+      const r=await api("/api/upgrade",{choice:chosen.key});
+      S.user=r.user;S.coins=0;S.rating=r.user.rating||0;
       clearPausedGame();reset(S.level+1);S.state="ready";startRun();
-    }
+    }catch(err){
+      S.upgradeError="Не удалось применить усиление. Коснись карточки ещё раз.";
+    }finally{S.upgradeBusy=false;}
   }
 },{passive:false});
 canvas.addEventListener("pointermove",e=>{
@@ -754,7 +734,7 @@ function loop(t){
 (async()=>{
   try{
     const r=await api("/api/auth",{});
-    S.user=r.user;S.coins=r.user.coins||0;S.rating=r.user.rating||0;
+    S.user=r.user;S.coins=0;S.rating=r.user.rating||0;
     reset(r.user.level||1);S.state="menu";
     if(restorePausedGame()) S.state="paused";
   }catch(e){
