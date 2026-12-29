@@ -105,27 +105,23 @@ function tacticalGateType() {
 }
 function makeGateRow(y,index) {
   const rowId="row"+index;
-  const types=[gateType(),gateType(),tacticalGateType()];
-  for(let i=types.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[types[i],types[j]]=[types[j],types[i]];}
-  const xs=[];
-  for(let i=0;i<3;i++){
-    let x=rand(105,615),tries=0;
-    while(xs.some(v=>Math.abs(v-x)<155)&&tries++<30)x=rand(105,615);
-    if(xs.some(v=>Math.abs(v-x)<145))x=[130,360,590][i];
-    xs.push(x);
-  }
-  return xs.map((x,i)=>makeGate(x,y,types[i],{rowId,lane:null,w:150}));
+  // Two meaningful choices per row keep the battlefield open and readable.
+  const types=[gateType(),tacticalGateType()];
+  if(Math.random()<.35)types[0]=gateType();
+  const xs=[rand(185,285),rand(435,535)];
+  if(Math.random()<.5)xs.reverse();
+  return xs.map((x,i)=>makeGate(x,y,types[i],{rowId,lane:null,w:160}));
 }
 function makeGates() {
-  // Three visible decisions at the start; new rows enter at a steady rhythm.
-  return [290,650,1010].flatMap((y,index)=>makeGateRow(y,index));
+  // Start with just two rows (four gates total); later rows arrive less often.
+  return [350,850].flatMap((y,index)=>makeGateRow(y,index));
 }
 function reset(level) {
   S.level = Math.max(1, level || 1);
   S.enemyWaveIndex=0;
   S.mobs.length = 0; S.particles.length = 0; S.gates = makeGates();
   S.elapsed = 0; S.lastShot = 0; S.lastWave = 0; S.kills = 0;
-  S.spawnIndex = 0; S.nextRangedAt = 0; S.nextGateAt = 6200; S.nextGateRow = 3;
+  S.spawnIndex = 0; S.nextRangedAt = 0; S.nextGateAt = 10500; S.nextGateRow = 2;
   S.boss=null; S.bossSpawned=false; S.bossDefeated=false; S.bossPhase=false;
   S.bossEligible=S.level===2 || (S.level>2 && Math.random()<0.25);
   S.baseMaxHP = 520 + S.level * 55; S.baseHP = S.baseMaxHP;
@@ -228,7 +224,7 @@ function beginBossPhase(){
     nextMoveAt:S.elapsed+spec.moveEvery,moveEvery:spec.moveEvery,moveRate:spec.moveRate,
     hp:spec.hp,maxHp:spec.hp,radius:spec.radius,timer:spec.timer,attackAt:S.elapsed+1900,
     attackEvery:spec.attackEvery,hitAt:0,flash:0,warning:null};
-  S.toast="БОСС НА ПОЛЕ! НАПРАВЬ ОТРЯД НА НЕГО";S.toastUntil=performance.now()+3600;
+  S.toast=type==="devourer"?"ПОЖИРАТЕЛЬ! БЕРЕГИ ОТРЯД ОТ ЕГО ЗАТЯГИВАНИЯ":"БОСС НА ПОЛЕ! ВЕДИ ОТРЯД ВРУЧНУЮ";S.toastUntil=performance.now()+3600;
 }
 async function applyUpgrade(choice){
   if(S.upgradeBusy||!choice)return;
@@ -312,7 +308,7 @@ function update(dt) {
     if(g.moving) g.x=g.baseX+Math.sin(S.elapsed*g.moveRate+g.phase)*g.amplitude;
   }
   S.gates=S.gates.filter(g=>g.y<=H+100);
-  while(S.elapsed>=S.nextGateAt){S.gates.push(...makeGateRow(290,S.nextGateRow++));S.nextGateAt+=6200;}
+  while(S.elapsed>=S.nextGateAt){S.gates.push(...makeGateRow(290,S.nextGateRow++));S.nextGateAt+=10500;}
   for(const p of S.particles) { p.x+=p.vx*k; p.y+=p.vy*k; p.life-=k; p.vx*=.985; p.vy*=.985; }
   S.particles=S.particles.filter(p=>p.life>0);
 
@@ -340,7 +336,7 @@ function update(dt) {
             if(w.kind==="pull"){
               if((unit.shield||0)>0)unit.shield--;else unit.hp-=w.damage;
               unit.vx-=dx/d*6;unit.vy-=dy/d*6;
-              if(d<b.radius+unitRadius(unit)+18){unit.dead=true;b.hp=Math.min(b.maxHp,b.hp+18);}
+              if(d<b.radius+unitRadius(unit)+22){unit.dead=true;b.hp=Math.min(b.maxHp,b.hp+28);}
             }else{
               if((unit.shield||0)>0)unit.shield--;else unit.hp-=w.damage;
               unit.vx+=dx/d*7;unit.vy+=dy/d*5;
@@ -369,7 +365,7 @@ function update(dt) {
     if(!b.warning&&S.elapsed>=b.attackAt){
       if(b.type==="crusher")b.warning={kind:"slam",x:b.x,y:b.y,radius:235,damage:2,until:S.elapsed+950};
       else if(b.type==="hunter")b.warning={kind:"dash",fromX:b.x,fromY:b.y,toX:rand(80,640),toY:rand(280,900),until:S.elapsed+560};
-      else b.warning={kind:"slam",x:b.x,y:b.y,radius:205,damage:1.6,until:S.elapsed+850};
+      else b.warning={kind:"pull",x:b.x,y:b.y,radius:245,damage:1.15,until:S.elapsed+1000};
     }
     if(b.timer<=0){completeStage(false,"Время боя с боссом истекло");return;}
   }
@@ -636,7 +632,7 @@ function drawHud() {
   text("УБИЙСТВА  "+S.kills,600,298,16,"#ff9aaa",800);
   if(S.boss){
     panel(145,108,430,54,14,"rgba(62,23,37,.94)","rgba(255,116,132,.75)");
-    const bossNames={crusher:"РАЗРУШИТЕЛЬ · УДАР ПО ПЛОЩАДИ",hunter:"ОХОТНИК · СКОРОСТНЫЕ РЫВКИ",devourer:"ПОЖИРАТЕЛЬ · УДАРНАЯ ВОЛНА"};
+    const bossNames={crusher:"РАЗРУШИТЕЛЬ · УДАР ПО ПЛОЩАДИ",hunter:"ОХОТНИК · СКОРОСТНЫЕ РЫВКИ",devourer:"ПОЖИРАТЕЛЬ · ПОГЛОЩАЕТ БОЙЦОВ"};
     text(bossNames[S.boss.type]+" · "+Math.ceil(S.boss.timer/1000)+" СЕК",360,125,12,"#ffd1d8",900);
     bar(165,147,390,7,S.boss.hp/S.boss.maxHp,"#ff637f");
   }
@@ -762,7 +758,7 @@ function restorePausedGame(){
   try{
     const raw=localStorage.getItem("crowdGatesPausedV1");if(!raw)return false;
     const p=JSON.parse(raw);if(!p.runId)return false;
-    Object.assign(S,p);S.nextGateAt=Number.isFinite(p.nextGateAt)?p.nextGateAt:S.elapsed+6200;S.nextGateRow=Number.isFinite(p.nextGateRow)?p.nextGateRow:3;
+    Object.assign(S,p);S.nextGateAt=Number.isFinite(p.nextGateAt)?p.nextGateAt:S.elapsed+10500;S.nextGateRow=Number.isFinite(p.nextGateRow)?p.nextGateRow:2;
     S.mobs=(p.mobs||[]).map(m=>({...m,passed:new Set(m.passed||[])}));
     S.gates=p.gates||[];S.particles=p.particles||[];S.state="paused";S.dragging=false;return true;
   }catch(e){console.warn("Pause restore failed",e);return false;}
