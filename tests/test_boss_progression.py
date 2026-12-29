@@ -4,32 +4,29 @@ from pathlib import Path
 
 
 class BossProgressionTests(unittest.TestCase):
-    def test_tuning_is_wired_into_the_game(self):
+    def test_projectile_tuning_is_wired_into_the_game(self):
         game = Path("webapp/game.js").read_text()
-        self.assertIn("const scaledHp=1600+S.level*40+Math.pow(S.level,1.15)*7;", game)
-        self.assertIn("const progressionScale=1+Math.min(1.5,(S.level-1)*.015);", game)
-        self.assertIn("const upgradeScale=clamp(1+(averageDamage-1)*.06,1,1.8);", game)
-        self.assertIn("const damageScale=clamp(progressionScale*upgradeScale,1,3.2);", game)
-        self.assertIn("attackReach=b.type===\"hunter\"?185:150", game)
-        self.assertIn("b.recoverUntil=S.elapsed+900", game)
+        self.assertIn("const scaledHp=1050+S.level*14+Math.pow(S.level,1.12)*5;", game)
+        self.assertIn("const progression=1+Math.min(.65,(S.level-1)*.006);", game)
+        self.assertIn("const damage=Math.min(11,5.2*(unit.damage||1)*progression);", game)
+        self.assertIn(".slice(0,14)", game)
+        self.assertIn("unit.nextBossShot=S.elapsed+820", game)
+        self.assertIn("(shot.x-b.x)**2+(shot.y-b.y)**2<(b.radius+9)**2", game)
         complete = game[game.index("function completeStage("):game.index("function unitRadius(")]
         self.assertIn("finish(win);", complete)
 
-    def test_boss_time_to_defeat_stays_inside_bonus_round_at_every_level(self):
+    def test_boss_time_to_defeat_stays_inside_bonus_round_through_level_100(self):
         for level in range(2, 101):
-            base_hp = 1600 + level * 40 + math.pow(level, 1.15) * 7
+            base_hp = 1050 + level * 14 + math.pow(level, 1.12) * 5
             hp = base_hp * 1.12  # toughest boss: Crusher
-            for attackers in (30, 60, 120):
-                base_dps = max(48, min(105, 48 + attackers * .48))
-                progression_scale = 1 + min(1.5, (level - 1) * .015)
-                for average_damage in (1, 1 + (level - 1) * .25):
-                    upgrade_scale = max(1, min(1.8, 1 + (average_damage - 1) * .06))
-                    damage_scale = max(1, min(3.2, progression_scale * upgrade_scale))
-                    dps = base_dps * damage_scale
-                    seconds = hp / dps
-                    with self.subTest(level=level, attackers=attackers, average_damage=average_damage):
-                        self.assertLess(seconds, 60)
-                        self.assertGreater(seconds, 5)
+            progression = 1 + min(.65, (level - 1) * .006)
+            for average_damage in (1, 1.8):
+                projectile_damage = min(11, 5.2 * average_damage * progression)
+                dps = 14 * projectile_damage / .82
+                seconds = hp / dps
+                with self.subTest(level=level, average_damage=average_damage):
+                    self.assertLess(seconds, 60)
+                    self.assertGreater(seconds, 5)
 
 
 if __name__ == "__main__":
