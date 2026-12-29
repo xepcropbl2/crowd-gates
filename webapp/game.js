@@ -235,7 +235,7 @@ async function applyUpgrade(choice){
     S.selectedUpgrade=null;S.pendingUpgradeChoice=null;S.finishError="";S.finishPending=false;
     clearPausedGame();reset(r.user.level||S.level+1);S.state="ready";startRun();
   }catch(err){
-    S.upgradeError="Не удалось сохранить победу и усиление. Нажми «ПРОДОЛЖИТЬ», чтобы повторить.";console.error(err);
+    S.finishPending=false;S.upgradeError="Не удалось сохранить победу и усиление. Нажми «ПРОДОЛЖИТЬ», чтобы повторить.";console.error(err);
   }finally{S.upgradeBusy=false;}
 }
 function completeStage(win,reason=""){
@@ -456,18 +456,6 @@ function update(dt) {
         b.flash=90;particle((unit.x+b.x)/2,(unit.y+b.y)/2,"#ffd36e",2,1.8);
       }
     }
-    if(S.elapsed>=b.attackAt){
-      b.attackAt=S.elapsed+1450;
-      for(const unit of S.mobs){
-        if(unit.dead||unit.team!=="blue")continue;
-        const dx=unit.x-b.x,dy=unit.y-b.y;
-        if(dx*dx+dy*dy<190*190){
-          if((unit.shield||0)>0)unit.shield--;else unit.hp-=Math.max(1,S.level*.12);
-          particle(unit.x,unit.y,"#ff9b72",3,2);
-          if(unit.hp<=0){unit.dead=true;}
-        }
-      }
-    }
     if(b.hp<=0){S.bossDefeated=true;S.mobs=[];completeStage(true);return;}
   }
   if(S.elapsed>=S.nextRangedAt){
@@ -479,7 +467,7 @@ function update(dt) {
         const dx=S.boss.x-unit.x,dy=S.boss.y-unit.y,d=dx*dx+dy*dy;
         if(d<=unit.range*unit.range&&S.elapsed>=(unit.nextShot||0)){
           unit.nextShot=S.elapsed+420;
-          S.boss.hp-=unit.damage*.72;
+          S.boss.hp-=Math.min(.24,unit.damage*.12);
           S.boss.flash=90;
           particle((unit.x+S.boss.x)/2,(unit.y+S.boss.y)/2,"#ffe28b",2,1.4);
         }
