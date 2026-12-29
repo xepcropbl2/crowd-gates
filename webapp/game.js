@@ -159,7 +159,7 @@ function spawnBlue(x) {
     maxHp:kind==="heavy"?3:kind==="marksman"?1:2,
     damage:power*(kind==="heavy"?1.55:kind==="marksman"?.8:1),
     shield:elite==="aegis"?1:0,
-    range:kind==="marksman"?142:0,nextShot:0,shield:0,
+    range:kind==="marksman"?142:0,nextShot:0,
     radius:kind==="heavy"?18:kind==="marksman"?13:15,
     mass:kind==="heavy"?2.25:kind==="marksman"?.82:1,
     vx:rand(-.35,.35),vy:0,contactCooldown:0,
