@@ -74,10 +74,15 @@ async function api(path, body) {
 function randType(level) {
   const r = Math.random();
 
-  // На первых уровнях учим базовой механике, затем понемногу добавляем ×3.
-  if (level < 3) return r < 0.55 ? "x2" : "div2";
-  if (r < 0.45) return "x2";
-  if (r < 0.60) return "x3";
+  // В начале чаще даём положительные ворота, чтобы игрок освоил управление.
+  if (level < 3) return r < 0.75 ? "x2" : "div2";
+  if (level < 6) {
+    if (r < 0.42) return "x2";
+    if (r < 0.68) return "x3";
+    return "div2";
+  }
+  if (r < 0.38) return "x2";
+  if (r < 0.68) return "x3";
   return "div2";
 }
 
@@ -97,10 +102,18 @@ function makeInitialGates() {
   const arr = [];
   const ys = [180, 440, 700, 960];
   for (const y of ys) {
-    arr.push(makeGate(W * 0.28, y));
-    arr.push(makeGate(W * 0.72, y));
-    if (Math.random() < 0.4) {
-      arr.push(makeGate(W * 0.50, y - 110));
+    const left = makeGate(W * 0.28, y);
+    const right = makeGate(W * 0.72, y);
+
+    // На каждом ряду есть хотя бы один путь к увеличению толпы.
+    const guaranteedBoost = Math.random() < 0.5 ? left : right;
+    guaranteedBoost.type = S.level < 3 || Math.random() < 0.65 ? "x2" : "x3";
+
+    arr.push(left, right);
+    if (Math.random() < 0.35) {
+      const bonus = makeGate(W * 0.50, y - 110);
+      if (S.level < 3) bonus.type = "x2";
+      arr.push(bonus);
     }
   }
   return arr;
@@ -112,7 +125,7 @@ function reset(level, startCount = 15) {
   S.mobs = [];
   // Здоровье базы растёт плавно: уровни становятся длиннее,
   // но не превращаются в чрезмерно затяжные марафоны.
-  S.baseHP = 120 + level * 15;
+  S.baseHP = 120 + level * 13;
   S.baseMaxHP = S.baseHP;
   S.playerHP = 100 + Math.max(0, ((S.user?.cannon_hp || 1) - 1) * 20);
   S.kills = 0;
@@ -123,7 +136,7 @@ function reset(level, startCount = 15) {
   S.lastShot = 0;
   S.lastRed = 0;
   // Частота волн растёт постепенно и не опускается ниже 900 мс.
-  S.redRate = Math.max(900, 1700 - level * 55);
+  S.redRate = Math.max(1000, 1850 - level * 45);
   S.reward = 0;
   S.ratingGain = 0;
   S.reason = "";
@@ -143,7 +156,8 @@ function spawnBlue(x) {
     x,
     y: H - 85,
     team: "blue",
-    speed: 7.5 + Math.max(0, (S.user?.damage || 1) - 1) * 0.35,
+    speed: 7.5,
+    damage: 1 + Math.max(0, (S.user?.damage || 1) - 1) * 0.25,
     passed: new Set(),
   });
 }
@@ -151,13 +165,13 @@ function spawnBlue(x) {
 function spawnRed(level) {
   // Число противников увеличивается раз в несколько уровней,
   // а скорость ограничена, чтобы поздняя игра оставалась честной.
-  const n = Math.min(4, 1 + Math.floor(Math.max(0, level - 1) / 4));
+  const n = Math.min(3, 1 + Math.floor(Math.max(0, level - 1) / 5));
   const redAlive = S.mobs.reduce(
     (count, mob) => count + (mob.team === "red" && !mob.dead ? 1 : 0),
     0
   );
-  const room = Math.max(0, 45 - redAlive);
-  const speed = Math.min(4.2, 2.2 + level * 0.055);
+  const room = Math.max(0, 36 - redAlive);
+  const speed = Math.min(3.8, 2.0 + level * 0.045);
 
   for (let i = 0; i < Math.min(n, room); i++) {
     const roll = Math.random();
@@ -168,7 +182,7 @@ function spawnRed(level) {
       team: "red",
       kind,
       hp: kind === "tank" ? 2 : 1,
-      speed: kind === "runner" ? speed * 1.45 : kind === "tank" ? speed * 0.72 : speed,
+      speed: kind === "runner" ? speed * 1.35 : kind === "tank" ? speed * 0.75 : speed,
     });
   }
 }
@@ -307,7 +321,7 @@ function update(dt) {
       // Дошёл до базы
       if (m.y < 95) {
         m.dead = true;
-        S.baseHP -= 2;
+        S.baseHP -= 2 * (m.damage || 1);
         if (S.baseHP <= 0) return win();
       }
     } else {
@@ -351,7 +365,7 @@ function update(dt) {
             const blueUnit = a.team === "blue" ? a : b;
             const redUnit = a.team === "red" ? a : b;
             blueUnit.dead = true;
-            redUnit.hp = (redUnit.hp || 1) - 1;
+            redUnit.hp = (redUnit.hp || 1) - (blueUnit.damage || 1);
             if (redUnit.hp <= 0) {
               redUnit.dead = true;
               S.kills += 1;
@@ -524,7 +538,7 @@ function draw() {
       ["БОЛЬШЕ БОЙЦОВ","+3 бойца • "+upgradeCost("crowd")+" ◈",70,H/2-60],
       ["БЫСТРЕЕ ОГОНЬ","−8 мс • "+upgradeCost("speed")+" ◈",370,H/2-60],
       ["КРЕПЧЕ ПУШКА","+20 HP • "+upgradeCost("cannon")+" ◈",70,H/2+28],
-      ["СИЛЬНЕЕ БОЙЦЫ","+0.35 скорости • "+upgradeCost("damage")+" ◈",370,H/2+28]
+      ["СИЛЬНЕЕ БОЙЦЫ","+25% урона • "+upgradeCost("damage")+" ◈",370,H/2+28]
     ];
     for (const [title,desc,x,y] of cards) {
       ctx.fillStyle = "rgba(255,255,255,0.12)"; drawRounded(x,y,280,72,14); ctx.fill();
