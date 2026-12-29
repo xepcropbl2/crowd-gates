@@ -94,7 +94,7 @@ function gateType() {
 }
 function makeGates() {
   const result = [];
-  [235,505,775,1045].forEach(y => {
+  [380,600,820,1040].forEach(y => {
     const left = makeGate(235,y), right = makeGate(485,y);
     if (S.level < 4 || Math.random() < .72) {
       (Math.random() < .5 ? left : right).type = S.level < 4 ? "x2" : (Math.random() < .5 ? "x2" : "x3");
