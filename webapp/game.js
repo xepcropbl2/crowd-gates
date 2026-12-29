@@ -87,18 +87,15 @@ function makeGate(x,y,type,extra={}) {
   return { id:S.nextGateId++, x,y,w:extra.w||170,h:72,type:type || gateType(), count:0, pulse:rand(0,6.28), ...extra };
 }
 function gateType() {
-  const r = Math.random();
-  if (S.level < 3) return r < .68 ? "x2" : r < .88 ? "x3" : "div2";
-  if (r < .28) return "x2";
-  if (r < .49) return "x3";
-  if (r < .61) return "div2";
-  if (r < .75) return "damage";
-  if (r < .88) return "shield";
-  return "speed";
+  // Math gates stay focused on growing the crowd; division is delayed until level 4.
+  const r=Math.random();
+  if(S.level<4) return r<.66?"x2":"x3";
+  const divisionChance=S.level<8?.10:.14;
+  if(r<divisionChance) return "div2";
+  return r<divisionChance+.56?"x2":"x3";
 }
 function tacticalGateType() {
-  if (S.level < 3) return gateType();
-  const pool = S.level < 6 ? ["damage","shield"] : ["damage","shield","speed"];
+  const pool=S.level<5?["damage","shield"]:["damage","shield","speed"];
   return pool[Math.floor(Math.random()*pool.length)];
 }
 function makeGateRow(y,index) {
@@ -111,7 +108,7 @@ function makeGateRow(y,index) {
   const row=[left,right];
   // Very rare moving bonus gate: a high-risk/high-reward extra route.
   if(S.level>=7 && Math.random()<.05) {
-    row.push(makeGate(360,y,Math.random()<.8?"x5":"x10",{
+    row.push(makeGate(360,y,Math.random()<.88?"x5":"x10",{
       rowId:rowId+"bonus",lane:"center",w:142,moving:true,baseX:360,amplitude:175,
       moveRate:rand(.0007,.001),phase:rand(0,6.28)
     }));
@@ -126,9 +123,9 @@ function reset(level) {
   S.level = Math.max(1, level || 1);
   S.mobs.length = 0; S.particles.length = 0; S.gates = makeGates();
   S.elapsed = 0; S.lastShot = 0; S.lastWave = 0; S.kills = 0;
-  S.spawnIndex = 0; S.nextRangedAt = 0; S.nextGateAt = 5700; S.nextGateRow = 3;
+  S.spawnIndex = 0; S.nextRangedAt = 0; S.nextGateAt = 6200; S.nextGateRow = 3;
   S.baseMaxHP = 520 + S.level * 55; S.baseHP = S.baseMaxHP;
-  S.cannonMaxHP = 220 + Math.max(0,((S.user?.cannon_hp || 1)-1)*30);
+  S.cannonMaxHP = 220 + Math.max(0,((S.user?.cannon_hp || 1)-1)*20);
   S.cannonHP = S.cannonMaxHP;
   S.reserve = Infinity; // Unlimited stream; holding the screen controls production.
   S.crowd = 0; S.reward = 0; S.ratingGain = 0;
@@ -161,7 +158,7 @@ function spawnRed() {
   const alive = S.mobs.filter(m=>m.team==="red").length;
   // Enemy assaults arrive as real waves, not tiny groups.
   const count = Math.min(16,8+Math.floor((S.level-1)*.75));
-  const speed = Math.min(4.5,2.35+S.level*.065);
+  const speed = Math.min(4.1,2.25+S.level*.055);
   for(let i=0;i<count && alive+i<120 && S.mobs.length<620;i++){
     const r=Math.random(), kind=r<.2?"tank":r<.55?"runner":"soldier";
     S.mobs.push({
@@ -215,16 +212,16 @@ function update(dt) {
   S.gates=S.gates.filter(g=>g.y<=H+100);
   while(S.elapsed>=S.nextGateAt){
     S.gates.push(...makeGateRow(290,S.nextGateRow++));
-    S.nextGateAt+=5700;
+    S.nextGateAt+=6200;
   }
   for(const p of S.particles) { p.x+=p.vx*k; p.y+=p.vy*k; p.life-=k; p.vx*=.985; p.vy*=.985; }
   S.particles=S.particles.filter(p=>p.life>0);
 
-  const fireDelay=Math.max(72,138-Math.max(0,(S.user?.fire_rate||1)-1)*8);
+  const fireDelay=Math.max(82,138-Math.max(0,(S.user?.fire_rate||1)-1)*6);
   if(S.dragging && S.mobs.length<460 && now-S.lastShot>=fireDelay) {
     S.lastShot=now; spawnBlue(S.cannonX);
   }
-  const waveDelay=Math.max(760,1450-S.level*35);
+  const waveDelay=Math.max(1000,1650-S.level*28);
   if(now-S.lastWave>=waveDelay){S.lastWave=now;spawnRed();}
 
   const born=[];
@@ -248,11 +245,11 @@ function update(dt) {
           } else if(g.type==="div2") {
             g.count++; if(g.count%2===0) m.dead=true;
           } else if(g.type==="damage") {
-            m.damage*=1.6; m.buff="УРОН";
+            m.damage*=1.45; m.buff="УРОН";
           } else if(g.type==="shield") {
-            m.shield=Math.min(3,(m.shield||0)+2); m.buff="ЩИТ";
+            m.shield=Math.min(3,(m.shield||0)+1); m.buff="ЩИТ";
           } else if(g.type==="speed") {
-            m.speed*=1.28; m.buff="СКОРОСТЬ";
+            m.speed*=1.18; m.buff="СКОРОСТЬ";
           }
         }
       }
@@ -505,7 +502,7 @@ function restorePausedGame(){
   try{
     const raw=localStorage.getItem("crowdGatesPausedV1");if(!raw)return false;
     const p=JSON.parse(raw);if(!p.runId)return false;
-    Object.assign(S,p);S.nextGateAt=Number.isFinite(p.nextGateAt)?p.nextGateAt:S.elapsed+5700;S.nextGateRow=Number.isFinite(p.nextGateRow)?p.nextGateRow:3;
+    Object.assign(S,p);S.nextGateAt=Number.isFinite(p.nextGateAt)?p.nextGateAt:S.elapsed+6200;S.nextGateRow=Number.isFinite(p.nextGateRow)?p.nextGateRow:3;
     S.mobs=(p.mobs||[]).map(m=>({...m,passed:new Set(m.passed||[])}));
     S.gates=p.gates||[];S.particles=p.particles||[];S.state="paused";S.dragging=false;return true;
   }catch(e){console.warn("Pause restore failed",e);return false;}
