@@ -366,114 +366,133 @@ function drawRounded(x, y, w, h, r) {
 }
 
 function draw() {
-  ctx.fillStyle = "#14161e";
+  const bg = ctx.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, "#10213a");
+  bg.addColorStop(0.55, "#0b172b");
+  bg.addColorStop(1, "#07101e");
+  ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
 
-  // База
-  ctx.fillStyle = "#e34b4b";
-  drawRounded(W / 2 - 130, 0, 260, 74, 12);
-  ctx.fill();
-  ctx.fillStyle = "#fff";
-  ctx.font = "bold 26px system-ui";
-  ctx.textAlign = "center";
-  ctx.fillText("BASE", W / 2, 46);
+  const halo = ctx.createRadialGradient(W / 2, H * 0.48, 30, W / 2, H * 0.48, 650);
+  halo.addColorStop(0, "rgba(42,122,190,0.18)");
+  halo.addColorStop(1, "rgba(4,12,24,0)");
+  ctx.fillStyle = halo;
+  ctx.fillRect(0, 0, W, H);
 
-  // Ворота
+  ctx.save();
+  ctx.strokeStyle = "rgba(143,196,242,0.055)";
+  ctx.lineWidth = 1;
+  for (let x = 30; x < W; x += 60) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+  for (let y = 160; y < H; y += 60) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+  ctx.restore();
+
+  // База.
+  const base = ctx.createLinearGradient(0, 8, 0, 88);
+  base.addColorStop(0, "#ff7885"); base.addColorStop(1, "#a92849");
+  ctx.save(); ctx.shadowColor = "rgba(255,67,103,0.4)"; ctx.shadowBlur = 22;
+  ctx.fillStyle = base; drawRounded(W/2 - 150, 12, 300, 66, 20); ctx.fill();
+  ctx.shadowBlur = 0; ctx.fillStyle = "#fff"; ctx.font = "900 25px system-ui"; ctx.textAlign = "center";
+  ctx.fillText("БАЗА", W/2, 54); ctx.restore();
+
+  // Ворота.
   for (const g of S.gates) {
-    const isDiv = g.type === "div2";
-    ctx.fillStyle = isDiv ? "#e34b4b" : "#4bb5e3";
-    ctx.globalAlpha = 0.38;
-    drawRounded(g.x - g.w / 2, g.y - g.h / 2, g.w, g.h, 10);
-    ctx.fill();
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = "#fff";
-    ctx.font = "bold 24px system-ui";
-    ctx.textAlign = "center";
-    const label = g.type === "div2" ? "÷2" : g.type === "x2" ? "×2" : "×3";
-    ctx.fillText(label, g.x, g.y + 8);
+    const div = g.type === "div2";
+    const color = div ? "#ff5d78" : "#38caff";
+    const x = g.x - g.w/2, y = g.y - g.h/2;
+    ctx.save(); ctx.shadowColor = color; ctx.shadowBlur = 16;
+    ctx.fillStyle = div ? "rgba(105,27,52,0.88)" : "rgba(13,75,119,0.88)";
+    drawRounded(x, y, g.w, g.h, 14); ctx.fill();
+    ctx.shadowBlur = 0; ctx.strokeStyle = color; ctx.lineWidth = 4;
+    drawRounded(x, y, g.w, g.h, 14); ctx.stroke();
+    ctx.fillStyle = "rgba(255,255,255,0.14)"; drawRounded(x+8, y+5, g.w-16, 4, 2); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.font = "900 25px system-ui"; ctx.textAlign = "center";
+    ctx.shadowColor = color; ctx.shadowBlur = 9;
+    ctx.fillText(g.type === "div2" ? "÷ 2" : g.type === "x2" ? "× 2" : "× 3", g.x, g.y+9);
+    ctx.restore();
   }
 
-  // Мобы
+  // Толпа и противники.
   for (const m of S.mobs) {
-    ctx.fillStyle = m.team === "blue" ? "#4bb5e3" : "#e34b4b";
-    ctx.beginPath();
-    ctx.arc(m.x, m.y, 11, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Пушка
-  ctx.fillStyle = "#9aa0b5";
-  drawRounded(S.cannonX - 44, H - 64, 88, 64, 10);
-  ctx.fill();
-  ctx.fillStyle = "#0e0f14";
-  ctx.font = "bold 20px system-ui";
-  ctx.textAlign = "center";
-  ctx.fillText(String(S.crowd), S.cannonX, H - 26);
-
-  // HP бары
-  ctx.fillStyle = "#222";
-  ctx.fillRect(20, 88, 220, 14);
-  ctx.fillStyle = "#e34b4b";
-  ctx.fillRect(20, 88, 220 * Math.max(0, S.baseHP / S.baseMaxHP), 14);
-
-  ctx.fillStyle = "#222";
-  ctx.fillRect(W - 240, 88, 220, 14);
-  ctx.fillStyle = "#4bb5e3";
-  ctx.fillRect(W - 240, 88, 220 * Math.max(0, S.playerHP / 100), 14);
-
-  // HUD
-  document.getElementById("hudL").textContent = `Ур. ${S.level} · 🪙 ${S.coins}`;
-  document.getElementById("hudR").textContent = `Толпа: ${S.crowd}`;
-
-  // Экран ожидания
-  if (S.state === "ready") {
-    ctx.fillStyle = "rgba(0,0,0,0.55)";
-    ctx.fillRect(0, 0, W, H);
-    ctx.fillStyle = "#fff";
-    ctx.font = "bold 40px system-ui";
-    ctx.fillText("CROWD GATES", W / 2, H / 2 - 50);
-    ctx.font = "24px system-ui";
-    ctx.fillText("Зажми палец и веди пушкой", W / 2, H / 2 + 10);
-    ctx.fillStyle = "#4bb5e3";
-    ctx.fillText("Стрельба идёт, пока держишь палец", W / 2, H / 2 + 50);
-  }
-
-  // Экран результата и выбор постоянного улучшения.
-  if (S.state === "win" || S.state === "lose") {
-    ctx.fillStyle = "rgba(3,8,19,0.84)";
-    ctx.fillRect(0, 0, W, H);
-    const won = S.state === "win";
-    ctx.fillStyle = won ? "rgba(15,74,87,0.98)" : "rgba(83,27,48,0.98)";
-    drawRounded(38, H/2 - 235, W - 76, 470, 30); ctx.fill();
-    ctx.strokeStyle = won ? "rgba(83,232,205,0.7)" : "rgba(255,110,130,0.7)";
-    ctx.lineWidth = 2; drawRounded(38, H/2 - 235, W - 76, 470, 30); ctx.stroke();
-    ctx.fillStyle = "#fff"; ctx.font = "900 44px system-ui";
-    ctx.fillText(won ? "ПОБЕДА!" : "ПОРАЖЕНИЕ", W/2, H/2 - 176);
-    ctx.fillStyle = "#a9f5df"; ctx.font = "800 25px system-ui";
-    ctx.fillText("+" + S.reward + " МОНЕТ   •   +" + S.ratingGain + " РЕЙТИНГ", W/2, H/2 - 132);
-    ctx.fillStyle = "#fff"; ctx.font = "800 23px system-ui";
-    ctx.fillText("ВЫБЕРИ УЛУЧШЕНИЕ", W/2, H/2 - 82);
-    const cards = [
-      ["crowd", "БОЛЬШЕ БОЙЦОВ", "+3 к стартовой толпе", 70, H/2 - 58],
-      ["speed", "БЫСТРЕЕ ОГОНЬ", "−8 мс между выстрелами", 370, H/2 - 58],
-      ["cannon", "КРЕПЧЕ ПУШКА", "+20 к здоровью", 70, H/2 + 30],
-      ["damage", "СИЛЬНЕЕ БОЙЦЫ", "+0.35 к скорости", 370, H/2 + 30]
-    ];
-    for (const [key, title, desc, x, y] of cards) {
-      ctx.fillStyle = "rgba(255,255,255,0.12)";
-      drawRounded(x, y, 280, 72, 15); ctx.fill();
-      ctx.strokeStyle = "rgba(180,225,255,0.35)";
-      drawRounded(x, y, 280, 72, 15); ctx.stroke();
-      ctx.fillStyle = "#fff"; ctx.font = "800 17px system-ui";
-      ctx.fillText(title, x + 140, y + 27);
-      ctx.fillStyle = "#b9d8e9"; ctx.font = "14px system-ui";
-      ctx.fillText(desc, x + 140, y + 52);
+    const blue = m.team === "blue";
+    const color = blue ? "#43caff" : m.kind === "tank" ? "#ffad54" : m.kind === "runner" ? "#ff4f9a" : "#ff5d72";
+    ctx.save(); ctx.shadowColor = color; ctx.shadowBlur = 11;
+    const grad = ctx.createRadialGradient(m.x-4, m.y-5, 1, m.x, m.y, 14);
+    grad.addColorStop(0, "#fff"); grad.addColorStop(0.3, blue ? "#a5edff" : "#ffd0d8"); grad.addColorStop(1, color);
+    ctx.fillStyle = grad; ctx.beginPath(); ctx.arc(m.x, m.y, m.kind === "tank" ? 14 : 12, 0, Math.PI*2); ctx.fill();
+    ctx.shadowBlur = 0; ctx.strokeStyle = "rgba(255,255,255,0.7)"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(m.x, m.y, m.kind === "tank" ? 14 : 12, 0, Math.PI*2); ctx.stroke();
+    if (!blue && m.kind === "tank" && m.hp > 1) {
+      ctx.fillStyle = "#fff"; ctx.font = "bold 12px system-ui"; ctx.textAlign = "center"; ctx.fillText(String(m.hp), m.x, m.y+4);
     }
-    ctx.fillStyle = "#d9e8f7"; ctx.font = "18px system-ui";
-    ctx.fillText("Коснись карточки для покупки • любое другое место — дальше", W/2, H/2 + 145);
+    ctx.restore();
+  }
+
+  // Пушка.
+  const cannon = ctx.createLinearGradient(0, H-115, 0, H-12);
+  cannon.addColorStop(0, "#e5f7ff"); cannon.addColorStop(0.3, "#73a9c8"); cannon.addColorStop(1, "#263e5a");
+  ctx.save(); ctx.shadowColor = "rgba(45,190,255,0.35)"; ctx.shadowBlur = 22;
+  ctx.fillStyle = "rgba(45,190,255,0.12)"; ctx.beginPath(); ctx.ellipse(S.cannonX,H-20,78,18,0,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle = cannon; drawRounded(S.cannonX-43,H-83,86,69,18); ctx.fill();
+  ctx.fillStyle = "#d9f6ff"; drawRounded(S.cannonX-17,H-112,34,48,11); ctx.fill();
+  ctx.shadowBlur = 0; ctx.fillStyle = "#10243b"; drawRounded(S.cannonX-27,H-41,54,24,9); ctx.fill();
+  ctx.fillStyle = "#fff"; ctx.font = "900 20px system-ui"; ctx.textAlign = "center"; ctx.fillText(String(S.crowd),S.cannonX,H-23);
+  ctx.restore();
+
+  // Индикаторы здоровья.
+  function bar(x, y, w, label, value, ratio, color) {
+    ctx.save(); ctx.fillStyle = "rgba(5,14,28,0.84)"; drawRounded(x,y,w,68,16); ctx.fill();
+    ctx.strokeStyle = "rgba(175,218,255,0.16)"; ctx.lineWidth = 2; drawRounded(x,y,w,68,16); ctx.stroke();
+    ctx.textAlign = "left"; ctx.fillStyle = "rgba(225,240,255,0.72)"; ctx.font = "700 15px system-ui"; ctx.fillText(label,x+14,y+23);
+    ctx.fillStyle = "#fff"; ctx.font = "900 21px system-ui"; ctx.fillText(value,x+14,y+49);
+    ctx.fillStyle = "rgba(255,255,255,0.13)"; drawRounded(x+14,y+56,w-28,6,3); ctx.fill();
+    ctx.fillStyle = color; drawRounded(x+14,y+56,(w-28)*Math.max(0,Math.min(1,ratio)),6,3); ctx.fill(); ctx.restore();
+  }
+  bar(18,96,270,"ЗДОРОВЬЕ БАЗЫ",Math.max(0,Math.ceil(S.baseHP))+" / "+S.baseMaxHP,S.baseHP/S.baseMaxHP,"#ff6378");
+  bar(W-288,96,270,"ЗАЩИТА ПУШКИ",Math.max(0,Math.ceil(S.playerHP))+" / "+(100+Math.max(0,((S.user?.cannon_hp||1)-1)*20)),S.playerHP/(100+Math.max(0,((S.user?.cannon_hp||1)-1)*20)),"#42caff");
+
+  ctx.fillStyle = "rgba(5,13,27,0.86)"; drawRounded(W/2-145,94,290,48,16); ctx.fill();
+  ctx.strokeStyle = "rgba(163,210,255,0.2)"; drawRounded(W/2-145,94,290,48,16); ctx.stroke();
+  ctx.fillStyle = "#f0f8ff"; ctx.font = "800 18px system-ui"; ctx.textAlign = "center";
+  ctx.fillText("УР. "+S.level+"   •   "+S.coins+" ◈   •   "+(S.user?.rating||0)+" RP",W/2,124);
+
+  if (S.state === "ready") {
+    ctx.fillStyle = "rgba(2,7,17,0.76)"; ctx.fillRect(0,0,W,H);
+    const card = ctx.createLinearGradient(0,H/2-155,0,H/2+155);
+    card.addColorStop(0,"rgba(29,67,105,0.98)"); card.addColorStop(1,"rgba(9,24,45,0.99)");
+    ctx.fillStyle = card; drawRounded(44,H/2-155,W-88,310,30); ctx.fill();
+    ctx.strokeStyle = "rgba(105,211,255,0.55)"; ctx.lineWidth = 2; drawRounded(44,H/2-155,W-88,310,30); ctx.stroke();
+    ctx.fillStyle = "#fff"; ctx.font = "900 48px system-ui"; ctx.fillText("CROWD GATES",W/2,H/2-70);
+    ctx.fillStyle = "#9ce8ff"; ctx.font = "800 24px system-ui"; ctx.fillText("СОБЕРИ СВОЮ АРМИЮ",W/2,H/2-18);
+    ctx.fillStyle = "#dceaf8"; ctx.font = "21px system-ui"; ctx.fillText("Зажми экран и веди пушкой в стороны",W/2,H/2+35);
+    ctx.fillStyle = "#087eae"; drawRounded(125,H/2+76,W-250,60,18); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.font = "900 22px system-ui"; ctx.fillText("КОСНИСЬ, ЧТОБЫ НАЧАТЬ",W/2,H/2+115);
+  }
+
+  if (S.state === "win" || S.state === "lose") {
+    ctx.fillStyle = "rgba(2,7,17,0.84)"; ctx.fillRect(0,0,W,H);
+    const won = S.state === "win";
+    ctx.fillStyle = won ? "rgba(13,72,83,0.99)" : "rgba(82,25,46,0.99)";
+    drawRounded(34,H/2-235,W-68,470,28); ctx.fill();
+    ctx.strokeStyle = won ? "rgba(88,240,206,0.72)" : "rgba(255,111,135,0.72)";
+    ctx.lineWidth = 2; drawRounded(34,H/2-235,W-68,470,28); ctx.stroke();
+    ctx.fillStyle = "#fff"; ctx.font = "900 43px system-ui"; ctx.fillText(won ? "ПОБЕДА!" : "ПОРАЖЕНИЕ",W/2,H/2-177);
+    ctx.fillStyle = "#a9f5df"; ctx.font = "800 23px system-ui"; ctx.fillText("+"+S.reward+" МОНЕТ   •   +"+S.ratingGain+" РЕЙТИНГ",W/2,H/2-135);
+    ctx.fillStyle = "#fff"; ctx.font = "800 22px system-ui"; ctx.fillText("ВЫБЕРИ УЛУЧШЕНИЕ",W/2,H/2-86);
+    const cards = [
+      ["БОЛЬШЕ БОЙЦОВ","+3 к стартовой толпе",70,H/2-60],
+      ["БЫСТРЕЕ ОГОНЬ","−8 мс между выстрелами",370,H/2-60],
+      ["КРЕПЧЕ ПУШКА","+20 к здоровью",70,H/2+28],
+      ["СИЛЬНЕЕ БОЙЦЫ","+0.35 к скорости",370,H/2+28]
+    ];
+    for (const [title,desc,x,y] of cards) {
+      ctx.fillStyle = "rgba(255,255,255,0.12)"; drawRounded(x,y,280,72,14); ctx.fill();
+      ctx.strokeStyle = "rgba(190,230,255,0.34)"; drawRounded(x,y,280,72,14); ctx.stroke();
+      ctx.fillStyle = "#fff"; ctx.font = "800 17px system-ui"; ctx.fillText(title,x+140,y+27);
+      ctx.fillStyle = "#bdd9e9"; ctx.font = "14px system-ui"; ctx.fillText(desc,x+140,y+51);
+    }
+    ctx.fillStyle = "#e2eff8"; ctx.font = "17px system-ui"; ctx.fillText("Коснись карточки для покупки • вне карточек — дальше",W/2,H/2+144);
   }
 }
-
 function loop(t) {
   const dt = Math.min(50, t - S.lastT);
   S.lastT = t;
