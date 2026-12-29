@@ -27,7 +27,7 @@ const S = {
   finishError: "", upgradeBusy: false, upgradeError: "",
   nextGateId: 1, lastFrame: performance.now(), shake: 0,
   spawnIndex: 0, nextRangedAt: 0,
-  toast: "", toastUntil: 0, boss: null, bossEligible: false, bossSpawned: false, bossDefeated: false
+  toast: "", toastUntil: 0, boss: null, bossEligible: false, bossSpawned: false, bossDefeated: false, bossPhase: false, eliteBuff: null
 };
 const API = location.origin;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -130,7 +130,8 @@ function reset(level) {
   S.mobs.length = 0; S.particles.length = 0; S.gates = makeGates();
   S.elapsed = 0; S.lastShot = 0; S.lastWave = 0; S.kills = 0;
   S.spawnIndex = 0; S.nextRangedAt = 0; S.nextGateAt = 6200; S.nextGateRow = 3;
-  S.boss=null; S.bossSpawned=false; S.bossDefeated=false; S.bossEligible=S.level>=2 && (S.level===2 || Math.random()<0.25);
+  S.boss=null; S.bossSpawned=false; S.bossDefeated=false; S.bossPhase=false;
+  S.bossEligible=S.level>=2 && Math.random()<0.25;
   S.baseMaxHP = 520 + S.level * 55; S.baseHP = S.baseMaxHP;
   S.cannonMaxHP = 220 + Math.max(0,((S.user?.cannon_hp || 1)-1)*20);
   S.cannonHP = S.cannonMaxHP;
@@ -149,14 +150,16 @@ function particle(x,y,color,n=8,power=3) {
 function spawnBlue(x) {
   const cycle=["assault","assault","marksman","assault","heavy"];
   const kind=cycle[S.spawnIndex++%cycle.length];
-  const power=1+Math.max(0,(S.user?.damage||1)-1)*.25;
+  const elite=S.eliteBuff&&S.level<=S.eliteBuff.throughLevel?S.eliteBuff.type:null;
+  const power=(1+Math.max(0,(S.user?.damage||1)-1)*.25)*(elite==="heavy"?1.5:1);
   const unit={
     x:clamp(x,42,W-42),y:H-175,prevY:H-175,team:"blue",kind,
     speed:rand(6.7,8.2)*(kind==="heavy"?.78:kind==="marksman"?.94:1),
     hp:kind==="heavy"?3:kind==="marksman"?1:2,
     maxHp:kind==="heavy"?3:kind==="marksman"?1:2,
     damage:power*(kind==="heavy"?1.55:kind==="marksman"?.8:1),
-    range:kind==="marksman"?142:0,nextShot:0,shield:0,
+    shield:elite==="aegis"?1:0,
+    range:kind==="marksman"?142:0,nextShot:0,
     radius:kind==="heavy"?18:kind==="marksman"?13:15,
     mass:kind==="heavy"?2.25:kind==="marksman"?.82:1,
     vx:rand(-.35,.35),vy:0,contactCooldown:0,
@@ -211,10 +214,20 @@ async function finish(win) {
 }
 function endRun(win,reason="") {
   if(S.state!=="playing") return;
-  S.state=win?"win":"lose"; S.dragging=false; S.reason=reason;
-  clearPausedGame();
-  finish(win);
+  if(win&&S.bossEligible&&!S.bossSpawned){beginBossPhase();return;}
+  completeStage(win,reason);
 }
+function beginBossPhase(){
+  S.bossSpawned=true;S.bossPhase=true;S.bossDefeated=false;S.dragging=false;
+  S.mobs=S.mobs.filter(m=>m.team==="blue"&&!m.dead);S.gates=[];S.lastWave=S.elapsed;S.lastShot=0;
+  const hp=260+S.level*55;
+  S.boss={x:rand(170,550),y:470,targetX:rand(90,630),targetY:rand(300,880),nextMoveAt:S.elapsed+900,hp,maxHp:hp,radius:54,timer:55000,attackAt:0,hitAt:0,flash:0};
+  S.toast="БОНУСНЫЙ ЭТАП: ОХОТА НА БОССА";S.toastUntil=performance.now()+3600;
+}
+function completeStage(win,reason=""){
+  S.state=win?"win":"lose";S.dragging=false;S.reason=reason;S.bossPhase=false;S.boss=null;clearPausedGame();finish(win);
+}
+function chooseBossBonus(type){S.eliteBuff={type,throughLevel:S.level+3};completeStage(true);}
 function unitRadius(m){
   if(Number.isFinite(m.radius))return m.radius;
   return m.kind==="tank"||m.kind==="heavy"?18:m.kind==="runner"?12:15;
@@ -281,28 +294,21 @@ function update(dt) {
   if(S.state!=="playing") return;
   const k=dt/16.667, now=S.elapsed;
   S.elapsed += dt;
-  for(const g of S.gates) {
-    g.prevY=g.y; g.y+=1.05*k; g.pulse+=.045*k;
-    if(g.moving) g.x=g.baseX+Math.sin(S.elapsed*g.moveRate+g.phase)*g.amplitude;
-  }
-  // Keep a steady stream of fresh tactical choices without recycling old gates.
-  S.gates=S.gates.filter(g=>g.y<=H+100);
-  while(S.elapsed>=S.nextGateAt){
-    S.gates.push(...makeGateRow(290,S.nextGateRow++));
-    S.nextGateAt+=6200;
+  if(!S.bossPhase){
+    for(const g of S.gates) {
+      g.prevY=g.y; g.y+=1.05*k; g.pulse+=.045*k;
+      if(g.moving) g.x=g.baseX+Math.sin(S.elapsed*g.moveRate+g.phase)*g.amplitude;
+    }
+    S.gates=S.gates.filter(g=>g.y<=H+100);
+    while(S.elapsed>=S.nextGateAt){S.gates.push(...makeGateRow(290,S.nextGateRow++));S.nextGateAt+=6200;}
   }
   for(const p of S.particles) { p.x+=p.vx*k; p.y+=p.vy*k; p.life-=k; p.vx*=.985; p.vy*=.985; }
   S.particles=S.particles.filter(p=>p.life>0);
 
-  const fireDelay=Math.max(82,138-Math.max(0,(S.user?.fire_rate||1)-1)*6);
+  const elite=S.eliteBuff&&S.level<=S.eliteBuff.throughLevel?S.eliteBuff.type:null;
+  const fireDelay=Math.max(62,138-Math.max(0,(S.user?.fire_rate||1)-1)*6)*(elite==="overdrive"?.68:1);
   if(S.dragging && S.mobs.length<MAX_ACTIVE_UNITS && now-S.lastShot>=fireDelay) {
     S.lastShot=now; spawnBlue(S.cannonX);
-  }
-  if(S.bossEligible&&!S.bossSpawned&&S.elapsed>=4500){
-    S.bossSpawned=true;
-    S.boss={x:rand(170,550),y:470,targetX:rand(90,630),targetY:rand(300,880),nextMoveAt:S.elapsed+900,
-      hp:260+S.level*55,maxHp:260+S.level*55,radius:54,timer:55000,attackAt:0,hitAt:0,flash:0};
-    S.toast="ОХОТА НА БОССА!";S.toastUntil=performance.now()+2600;
   }
   if(S.boss){
     const b=S.boss;b.timer-=dt;
@@ -310,10 +316,10 @@ function update(dt) {
     const move=1-Math.exp(-dt*.00105);
     b.x+=(b.targetX-b.x)*move;b.y+=(b.targetY-b.y)*move;
     b.flash=Math.max(0,b.flash-dt);
-    if(b.timer<=0){S.boss=null;S.toast="БОСС СКРЫЛСЯ. ЭТАП ПРОДОЛЖАЕТСЯ";S.toastUntil=performance.now()+2600;}
+    if(b.timer<=0){S.boss=null;S.bossPhase=false;S.mobs=[];completeStage(true);return;}
   }
   const waveDelay=Math.max(820,1650-S.level*34);
-  if(now-S.lastWave>=waveDelay){S.lastWave=now;spawnRed();}
+  if(!S.bossPhase&&now-S.lastWave>=waveDelay){S.lastWave=now;spawnRed();}
 
   const born=[];
   const initial=S.mobs.length;
@@ -382,7 +388,7 @@ function update(dt) {
         }
       }
     }
-    if(b.hp<=0){S.boss=null;S.bossDefeated=true;S.toast="БОСС ПОБЕЖДЁН! БОНУС К МОНЕТАМ";S.toastUntil=performance.now()+3600;}
+    if(b.hp<=0){S.boss=null;S.bossDefeated=true;S.bossPhase=false;S.mobs=[];S.state="bossReward";S.dragging=false;clearPausedGame();}
   }
   if(S.elapsed>=S.nextRangedAt){
     S.nextRangedAt=S.elapsed+360;
@@ -542,6 +548,15 @@ function drawOverlay() {
     text("В ГЛАВНОЕ МЕНЮ",360,716,18,"#dff8ff",900);
     text("Текущий раунд сохранён",360,800,15,"#b5d3df",600);
   }
+  if(S.state==="bossReward"){
+    ctx.fillStyle="rgba(2,8,16,.86)";ctx.fillRect(0,0,W,H);
+    panel(34,300,652,650,30,"rgba(20,35,67,.99)","rgba(123,209,255,.75)");
+    text("БОСС ПОБЕЖДЁН!",360,365,38,"#fff",950);
+    text("ВЫБЕРИ ЭЛИТНЫЙ БОНУС НА СЛЕДУЮЩИЕ 3 ЭТАПА",360,420,14,"#c6e8f5",800);
+    const bonuses=[{type:"overdrive",y:490,title:"ПЕРЕГРУЗКА",desc:"Бойцы выпускаются быстрее"},{type:"heavy",y:620,title:"ТЯЖЁЛЫЕ СНАРЯДЫ",desc:"+50% урона всем бойцам"},{type:"aegis",y:750,title:"ЭГИДА",desc:"Каждый новый боец получает щит"}];
+    for(const b of bonuses){panel(82,b.y,556,100,18,"rgba(255,255,255,.09)","rgba(151,215,245,.38)");text(b.title,360,b.y+34,19,"#fff",900);text(b.desc,360,b.y+68,14,"#c5dce9",650);}
+    text("НАГРАДА ЗА ЭТАП БУДЕТ НА СЛЕДУЮЩЕМ ЭКРАНЕ",360,900,13,"#b5d3df",700);
+  }
   if(S.state==="win"||S.state==="lose"){
     ctx.fillStyle="rgba(2,8,16,.78)";ctx.fillRect(0,0,W,H);
     const win=S.state==="win";
@@ -610,7 +625,7 @@ function savePausedGame(){
        nextGateAt:S.nextGateAt,nextGateRow:S.nextGateRow,
       cannonX:S.cannonX,baseHP:S.baseHP,baseMaxHP:S.baseMaxHP,cannonHP:S.cannonHP,cannonMaxHP:S.cannonMaxHP,
       kills:S.kills,mobs:S.mobs.map(m=>({...m,passed:[...(m.passed||[])]})),gates:S.gates,particles:S.particles,
-      coins:S.coins,rating:S.rating,boss:S.boss,bossEligible:S.bossEligible,bossSpawned:S.bossSpawned,bossDefeated:S.bossDefeated};
+      coins:S.coins,rating:S.rating,boss:S.boss,bossEligible:S.bossEligible,bossSpawned:S.bossSpawned,bossDefeated:S.bossDefeated,bossPhase:S.bossPhase,eliteBuff:S.eliteBuff};
     localStorage.setItem("crowdGatesPausedV1",JSON.stringify(snapshot));
   }catch(e){console.warn("Pause save failed",e);}
 }
@@ -655,6 +670,12 @@ canvas.addEventListener("pointerdown",async e=>{
     S.cannonX=clamp(p.x,60,W-60);S.dragging=true;return;
   }
   S.cannonX=clamp(p.x,60,W-60);
+  if(S.state==="bossReward"){
+    const options=[{type:"overdrive",y:490},{type:"heavy",y:620},{type:"aegis",y:750}];
+    const choice=options.find(o=>p.y>=o.y&&p.y<=o.y+100);
+    if(choice)chooseBossBonus(choice.type);
+    return;
+  }
   if(S.state==="win"||S.state==="lose"){
     if(S.finishPending||S.upgradeBusy) return;
     if(p.y>=950&&p.y<=1000){S.state="menu";S.dragging=false;if(S.state==="lose")clearPausedGame();return;}

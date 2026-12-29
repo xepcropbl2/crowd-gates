@@ -16,6 +16,7 @@ on:
       - unit-physics-collisions
       - performance-gates-bosses
       - bosses-stage-leaderboard
+      - boss-after-victory
   pull_request:
     branches:
       - main
