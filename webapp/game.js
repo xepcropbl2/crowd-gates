@@ -202,7 +202,6 @@ async function finish(win) {
     const r=await api("/api/run/finish",{run_id:S.runId,win,kills:S.kills,boss_defeated:!!S.bossDefeated,boss_reward_choice:S.bossRewardChoice});
     S.user=r.user; S.rating=r.user.rating||0;
     S.eliteBuff=r.user.boss_buff_type?{type:r.user.boss_buff_type,throughLevel:r.user.boss_buff_until_level||0}:null;S.reward=r.reward||0;S.ratingGain=r.rating_gain||0;
-    S.eliteBuff=r.user.boss_buff_type?{type:r.user.boss_buff_type,throughLevel:r.user.boss_buff_until_level||0}:null;
     if(win&&S.pendingUpgradeChoice){const choice=S.pendingUpgradeChoice;S.finishPending=false;await applyUpgrade(choice);}
   } catch(e) {
     const detail=String(e?.message||"неизвестная ошибка").slice(0,90);
