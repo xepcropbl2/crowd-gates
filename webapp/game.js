@@ -46,6 +46,13 @@ const S = {
   ratingGain: 0,
   reason: "",
   dragging: false,
+  runId: null,
+  runStarting: false,
+  finishPending: false,
+  finishSubmitted: false,
+  finishError: false,
+  upgradeBusy: false,
+  upgradeError: "",
   lastT: performance.now(),
 };
 
@@ -120,6 +127,14 @@ function reset(level, startCount = 15) {
   S.reward = 0;
   S.ratingGain = 0;
   S.reason = "";
+  S.runId = null;
+  S.runStarting = false;
+  S.finishPending = false;
+  S.finishSubmitted = false;
+  S.finishError = false;
+  S.upgradeBusy = false;
+  S.upgradeError = "";
+  S.dragging = false;
   S.state = "ready";
 }
 
@@ -161,30 +176,43 @@ function spawnRed(level) {
 function win() {
   if (S.state !== "playing") return;
   S.state = "win";
+  S.dragging = false;
   finish(true);
 }
 
 function lose(reason) {
   if (S.state !== "playing") return;
   S.state = "lose";
+  S.dragging = false;
   S.reason = reason || "Поражение";
   finish(false);
 }
 
 async function finish(winFlag) {
+  if (S.finishSubmitted || !S.runId) return;
+  S.finishSubmitted = true;
+  S.finishPending = true;
   try {
-    const r = await api("/api/run/finish", { win: winFlag, kills: S.kills, survived: Math.floor(S.elapsed / 1000) });
+    const r = await api("/api/run/finish", {
+      run_id: S.runId,
+      win: winFlag,
+      kills: S.kills
+    });
     S.user = r.user;
     S.coins = r.user.coins;
     S.reward = r.reward;
     S.ratingGain = r.rating_gain || 0;
   } catch (e) {
-    console.error(e);
+    S.finishError = true;
+    console.error("Не удалось сохранить результат раунда:", e);
+  } finally {
+    S.finishPending = false;
   }
 }
 
 function update(dt) {
   const k = dt / 16.6667;
+  const previousGateY = new Map(S.gates.map((gate) => [gate.id, gate.y]));
 
   // Ворота двигаются всегда
   for (const g of S.gates) {
@@ -213,7 +241,7 @@ function update(dt) {
 
   // Стрельба ТОЛЬКО пока палец зажат
   const fireDelay = Math.max(70, 130 - Math.max(0, (S.user?.fire_rate || 1) - 1) * 8);
-  if (S.dragging && S.crowd > 0 && S.elapsed - S.lastShot > fireDelay) {
+  if (S.dragging && S.crowd > 0 && S.mobs.length < 600 && S.elapsed - S.lastShot > fireDelay) {
     S.lastShot = S.elapsed;
     S.crowd -= 1;
     spawnBlue(S.cannonX);
@@ -242,7 +270,7 @@ function update(dt) {
       for (const g of S.gates) {
         if (m.passed.has(g.id)) continue;
         if (
-          prevY > g.y &&
+          prevY > previousGateY.get(g.id) &&
           m.y <= g.y &&
           Math.abs(m.x - g.x) <= g.w / 2 + 12
         ) {
@@ -365,6 +393,18 @@ function drawRounded(x, y, w, h, r) {
   ctx.closePath();
 }
 
+function upgradeCost(choice) {
+  const u = S.user || {};
+  const levels = {
+    crowd: Math.max(1, Math.floor(((u.start_count || 10) - 10) / 3) + 1),
+    speed: Math.max(1, u.fire_rate || 1),
+    cannon: Math.max(1, u.cannon_hp || 1),
+    damage: Math.max(1, u.damage || 1),
+  };
+  const base = { crowd: 10, speed: 15, cannon: 12, damage: 18 };
+  return base[choice] * levels[choice];
+}
+
 function draw() {
   const bg = ctx.createLinearGradient(0, 0, 0, H);
   bg.addColorStop(0, "#10213a");
@@ -479,10 +519,10 @@ function draw() {
     ctx.fillStyle = "#a9f5df"; ctx.font = "800 23px system-ui"; ctx.fillText("+"+S.reward+" МОНЕТ   •   +"+S.ratingGain+" РЕЙТИНГ",W/2,H/2-135);
     ctx.fillStyle = "#fff"; ctx.font = "800 22px system-ui"; ctx.fillText("ВЫБЕРИ УЛУЧШЕНИЕ",W/2,H/2-86);
     const cards = [
-      ["БОЛЬШЕ БОЙЦОВ","+3 к стартовой толпе",70,H/2-60],
-      ["БЫСТРЕЕ ОГОНЬ","−8 мс между выстрелами",370,H/2-60],
-      ["КРЕПЧЕ ПУШКА","+20 к здоровью",70,H/2+28],
-      ["СИЛЬНЕЕ БОЙЦЫ","+0.35 к скорости",370,H/2+28]
+      ["БОЛЬШЕ БОЙЦОВ","+3 бойца • "+upgradeCost("crowd")+" ◈",70,H/2-60],
+      ["БЫСТРЕЕ ОГОНЬ","−8 мс • "+upgradeCost("speed")+" ◈",370,H/2-60],
+      ["КРЕПЧЕ ПУШКА","+20 HP • "+upgradeCost("cannon")+" ◈",70,H/2+28],
+      ["СИЛЬНЕЕ БОЙЦЫ","+0.35 скорости • "+upgradeCost("damage")+" ◈",370,H/2+28]
     ];
     for (const [title,desc,x,y] of cards) {
       ctx.fillStyle = "rgba(255,255,255,0.12)"; drawRounded(x,y,280,72,14); ctx.fill();
@@ -490,9 +530,32 @@ function draw() {
       ctx.fillStyle = "#fff"; ctx.font = "800 17px system-ui"; ctx.fillText(title,x+140,y+27);
       ctx.fillStyle = "#bdd9e9"; ctx.font = "14px system-ui"; ctx.fillText(desc,x+140,y+51);
     }
-    ctx.fillStyle = "#e2eff8"; ctx.font = "17px system-ui"; ctx.fillText("Коснись карточки для покупки • вне карточек — дальше",W/2,H/2+144);
+    ctx.fillStyle = S.finishError ? "#ffb2bd" : "#e2eff8";
+    ctx.font = "17px system-ui";
+    const resultHint = S.finishPending ? "СОХРАНЯЕМ РЕЗУЛЬТАТ..." :
+      S.finishError ? "Результат не сохранён. Проверь соединение." :
+      S.upgradeBusy ? "ПОКУПАЕМ УЛУЧШЕНИЕ..." :
+      S.upgradeError ? S.upgradeError : "Коснись улучшения • вне карточек — дальше";
+    ctx.fillText(resultHint,W/2,H/2+144);
   }
 }
+async function startRun() {
+  if (S.runStarting || S.state !== "ready") return;
+  S.runStarting = true;
+  try {
+    const r = await api("/api/run/start", {});
+    S.runId = r.run_id;
+    S.level = r.level || S.level;
+    S.state = "playing";
+  } catch (e) {
+    console.error("Не удалось начать игровой раунд:", e);
+    S.dragging = false;
+    S.reason = "Не удалось подключиться к серверу. Проверь Telegram и попробуй снова.";
+  } finally {
+    S.runStarting = false;
+  }
+}
+
 function loop(t) {
   const dt = Math.min(50, t - S.lastT);
   S.lastT = t;
@@ -509,10 +572,19 @@ function setCannon(e) {
 
 canvas.addEventListener(
   "pointerdown",
-  (e) => {
+  async (e) => {
+    canvas.setPointerCapture?.(e.pointerId);
+    setCannon(e);
+
     if (S.state === "win" || S.state === "lose") {
-      const x = ((e.clientX - canvas.getBoundingClientRect().left) / canvas.getBoundingClientRect().width) * W;
-      const y = ((e.clientY - canvas.getBoundingClientRect().top) / canvas.getBoundingClientRect().height) * H;
+      if (S.finishPending || S.upgradeBusy) {
+        e.preventDefault();
+        return;
+      }
+
+      const rect = canvas.getBoundingClientRect();
+      const x = ((e.clientX - rect.left) / rect.width) * W;
+      const y = ((e.clientY - rect.top) / rect.height) * H;
       const choices = [
         { key: "crowd", x: 70, y: H/2 - 112 },
         { key: "speed", x: 370, y: H/2 - 112 },
@@ -521,32 +593,40 @@ canvas.addEventListener(
       ];
       const chosen = choices.find(c => x >= c.x && x <= c.x + 280 && y >= c.y && y <= c.y + 72);
       const nextLevel = S.state === "win" ? S.level + 1 : S.level;
+
       if (chosen) {
-        api("/api/upgrade", { choice: chosen.key }).then(r => {
-          S.user = r.user; S.coins = r.user.coins;
-          reset(nextLevel, S.user.start_count || 15);
-        }).catch(err => {
+        S.upgradeBusy = true;
+        S.upgradeError = "";
+        try {
+          const r = await api("/api/upgrade", { choice: chosen.key });
+          S.user = r.user;
+          S.coins = r.user.coins;
+          reset(nextLevel, S.user.start_count || 10);
+        } catch (err) {
           console.warn("Upgrade:", err);
-          reset(nextLevel, S.user?.start_count || 15);
-        });
+          S.upgradeError = String(err.message || err).includes("not enough coins")
+            ? "Не хватает монет для этого улучшения"
+            : "Не удалось купить улучшение. Попробуй ещё раз.";
+        } finally {
+          S.upgradeBusy = false;
+        }
       } else {
-        reset(nextLevel, S.user?.start_count || 15);
+        reset(nextLevel, S.user?.start_count || 10);
       }
-      if (!chosen) S.state = "ready";
-    } else if (S.state === "ready") {
-      S.state = "playing";
+      e.preventDefault();
+      return;
+    }
+
+    if (S.state === "ready") {
+      if (S.runStarting) {
+        e.preventDefault();
+        return;
+      }
       S.dragging = true;
-    } else if (S.state === "win") {
-      reset(S.level + 1, S.user?.start_count || 15);
-      S.state = "ready";
-    } else if (S.state === "lose") {
-      reset(S.level, S.user?.start_count || 15);
-      S.state = "ready";
+      startRun();
     } else if (S.state === "playing") {
       S.dragging = true;
     }
-    canvas.setPointerCapture?.(e.pointerId);
-    setCannon(e);
     e.preventDefault();
   },
   { passive: false }
