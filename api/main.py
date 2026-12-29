@@ -1,4 +1,5 @@
 import os
+import base64
 import logging
 import json
 import hmac
@@ -80,6 +81,35 @@ bot = Bot(
 ) if BOT_TOKEN else None
 dp = Dispatcher()
 WEBHOOK_SECRET = hashlib.sha256(f"crowd-gates:{BOT_TOKEN}".encode()).hexdigest()[:48] if BOT_TOKEN else ""
+
+def make_run_ticket(telegram_id: int, level: int, started_at: float) -> str:
+    """Signed recovery ticket for a run if an ephemeral SQLite instance changes."""
+    nonce = uuid.uuid4().hex[:16]
+    payload = f"{int(telegram_id)}.{int(level)}.{int(started_at)}.{nonce}".encode()
+    encoded = base64.urlsafe_b64encode(payload).decode().rstrip("=")
+    key = hashlib.sha256(("crowd-gates-run:" + BOT_TOKEN).encode()).digest()
+    signature = hmac.new(key, encoded.encode(), hashlib.sha256).digest()
+    sig = base64.urlsafe_b64encode(signature).decode().rstrip("=")
+    return encoded + "." + sig
+
+
+def read_run_ticket(ticket: str, telegram_id: int):
+    try:
+        encoded, supplied = ticket.split(".", 1)
+        key = hashlib.sha256(("crowd-gates-run:" + BOT_TOKEN).encode()).digest()
+        expected = base64.urlsafe_b64encode(
+            hmac.new(key, encoded.encode(), hashlib.sha256).digest()
+        ).decode().rstrip("=")
+        if not hmac.compare_digest(expected, supplied):
+            return None
+        padded = encoded + "=" * (-len(encoded) % 4)
+        user_id, level, started_at, nonce = base64.urlsafe_b64decode(padded).decode().split(".")
+        if int(user_id) != int(telegram_id) or not nonce:
+            return None
+        return int(level), float(started_at)
+    except (ValueError, TypeError, UnicodeDecodeError):
+        return None
+
 
 
 
@@ -454,8 +484,8 @@ async def profile(u: dict = Depends(verify)):
 @app.post("/api/run/start")
 async def run_start(u: dict = Depends(verify)):
     user = await get_user(u["id"])
-    run_id = uuid.uuid4().hex
     now = time.time()
+    run_id = make_run_ticket(u["id"], int(user["level"]), now)
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute(
             "UPDATE run_sessions SET status='expired' WHERE status='active' AND started_at < ?",
@@ -479,7 +509,7 @@ async def run_finish(payload: dict, u: dict = Depends(verify)):
         logger.warning("Run finish rejected: reason=invalid_win")
         raise HTTPException(400, "win must be boolean")
     run_id = payload.get("run_id")
-    if not isinstance(run_id, str) or not run_id or len(run_id) > 64:
+    if not isinstance(run_id, str) or not run_id or len(run_id) > 160:
         logger.warning("Run finish rejected: reason=invalid_run_id")
         raise HTTPException(400, "run_id is required")
     try:
@@ -498,9 +528,39 @@ async def run_finish(payload: dict, u: dict = Depends(verify)):
         cur = await db.execute("SELECT * FROM run_sessions WHERE run_id=? AND telegram_id=?", (run_id, u["id"]))
         session = await cur.fetchone()
         if not session:
-            await db.rollback()
-            logger.warning("Run finish rejected: reason=session_not_found run_id=%s", run_id[:12])
-            raise HTTPException(404, "run session not found")
+            # Render can route requests to instances with different ephemeral SQLite files.
+            # Recover only a server-signed ticket issued to this Telegram user.
+            recovered = read_run_ticket(run_id, u["id"])
+            if not recovered:
+                await db.rollback()
+                logger.warning("Run finish rejected: reason=session_not_found_or_invalid_ticket")
+                raise HTTPException(404, "run session not found; restart the game")
+            ticket_level, ticket_started_at = recovered
+            now_recovery = time.time()
+            if ticket_started_at > now_recovery + 60 or now_recovery - ticket_started_at > 4 * 3600:
+                await db.rollback()
+                raise HTTPException(409, "run session expired; restart the game")
+            await db.execute(
+                "INSERT OR IGNORE INTO users(telegram_id, username) VALUES(?, ?)",
+                (u["id"], u.get("username")),
+            )
+            await db.execute(
+                "INSERT OR IGNORE INTO run_sessions(run_id,telegram_id,level,started_at,status) "
+                "VALUES(?,?,?,?, 'active')",
+                (run_id, u["id"], ticket_level, ticket_started_at),
+            )
+            cur = await db.execute(
+                "SELECT * FROM run_sessions WHERE run_id=? AND telegram_id=?",
+                (run_id, u["id"]),
+            )
+            session = await cur.fetchone()
+            logger.warning(
+                "Run session recovered from signed ticket: level=%s age_seconds=%s",
+                ticket_level, int(now_recovery-ticket_started_at),
+            )
+            if not session:
+                await db.rollback()
+                raise HTTPException(500, "run session recovery failed")
 
         # Retries are idempotent: a completed stage can receive one upgrade only.
         if session["status"] == "finished":
