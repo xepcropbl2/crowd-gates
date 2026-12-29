@@ -5,7 +5,7 @@ from api.rewards import calculate_run_rewards
 
 class RunRewardTests(unittest.TestCase):
     def test_boss_bonus_is_present_at_all_milestones_through_level_100(self):
-        for level in (2, 3, 10, 25, 50, 75, 100):
+        for level in range(1, 101):
             with self.subTest(level=level):
                 reward, rating = calculate_run_rewards(level, 20, 120, True, True)
                 self.assertGreater(reward, 0)
