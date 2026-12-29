@@ -20,7 +20,7 @@ const S = {
   state: "loading", user: null, level: 1, coins: 0, rating: 0,
   cannonX: W / 2, crowd: 18, reserve: 18, mobs: [], gates: [],
   particles: [], stars: [], elapsed: 0, lastShot: 0, lastWave: 0,
-  baseHP: 160, baseMaxHP: 160, cannonHP: 100, cannonMaxHP: 100,
+  baseHP: 520, baseMaxHP: 520, cannonHP: 220, cannonMaxHP: 220,
   kills: 0, reward: 0, ratingGain: 0, runId: null,
   dragging: false, runStarting: false, finishPending: false,
   finishError: "", upgradeBusy: false, upgradeError: "",
@@ -93,12 +93,15 @@ function gateType() {
   return "div2";
 }
 function makeGates() {
+  // Every row offers a rewarding lane and a risky lane. The safe lane alternates,
+  // leaving enough distance to switch after collecting a multiplier.
   const result = [];
-  [380,600,820,1040].forEach(y => {
+  [350,590,830,1070].forEach((y,index) => {
     const left = makeGate(235,y), right = makeGate(485,y);
-    if (S.level < 4 || Math.random() < .72) {
-      (Math.random() < .5 ? left : right).type = S.level < 4 ? "x2" : (Math.random() < .5 ? "x2" : "x3");
-    }
+    const rewardOnLeft = (index + S.level) % 2 === 0;
+    const reward = S.level >= 4 && Math.random() < .42 ? "x3" : "x2";
+    (rewardOnLeft ? left : right).type = reward;
+    (rewardOnLeft ? right : left).type = "div2";
     result.push(left,right);
   });
   return result;
@@ -107,11 +110,11 @@ function reset(level) {
   S.level = Math.max(1, level || 1);
   S.mobs.length = 0; S.particles.length = 0; S.gates = makeGates();
   S.elapsed = 0; S.lastShot = 0; S.lastWave = 0; S.kills = 0;
-  S.baseMaxHP = 145 + S.level * 18; S.baseHP = S.baseMaxHP;
-  S.cannonMaxHP = 100 + Math.max(0,((S.user?.cannon_hp || 1)-1)*20);
+  S.baseMaxHP = 520 + S.level * 55; S.baseHP = S.baseMaxHP;
+  S.cannonMaxHP = 220 + Math.max(0,((S.user?.cannon_hp || 1)-1)*30);
   S.cannonHP = S.cannonMaxHP;
-  S.reserve = (S.user?.start_count || 10) + Math.min(20,S.level * 2);
-  S.crowd = S.reserve; S.reward = 0; S.ratingGain = 0;
+  S.reserve = Infinity; // Unlimited stream; holding the screen controls production.
+  S.crowd = 0; S.reward = 0; S.ratingGain = 0;
   S.runId = null; S.runStarting = false; S.finishPending = false;
   S.finishError = ""; S.upgradeBusy = false; S.upgradeError = "";
   S.dragging = false; S.shake = 0; S.state = "ready";
@@ -176,9 +179,9 @@ function update(dt) {
   S.particles=S.particles.filter(p=>p.life>0);
   if(S.state!=="playing") return;
 
-  const fireDelay=Math.max(68,145-Math.max(0,(S.user?.fire_rate||1)-1)*9);
-  if(S.dragging && S.reserve>0 && S.mobs.length<560 && now-S.lastShot>=fireDelay) {
-    S.lastShot=now; S.reserve--; S.crowd=S.reserve; spawnBlue(S.cannonX);
+  const fireDelay=Math.max(72,138-Math.max(0,(S.user?.fire_rate||1)-1)*8);
+  if(S.dragging && S.mobs.length<460 && now-S.lastShot>=fireDelay) {
+    S.lastShot=now; spawnBlue(S.cannonX);
   }
   const waveDelay=Math.max(920,1850-S.level*48);
   if(now-S.lastWave>=waveDelay){S.lastWave=now;spawnRed();}
@@ -205,7 +208,7 @@ function update(dt) {
       if(m.y<145){m.dead=true;S.baseHP-=2*(m.damage||1);particle(m.x,150,"#4ee5c1",5,2);if(S.baseHP<=0){endRun(true);return;}}
     } else {
       m.y+=m.speed*k;
-      if(m.y>H-168){m.dead=true;S.cannonHP-=m.kind==="tank"?24:15;S.shake=8;particle(m.x,H-165,"#ff5876",12,4);if(S.cannonHP<=0){endRun(false,"Оборона прорвана");return;}}
+      if(m.y>H-168){m.dead=true;S.cannonHP-=m.kind==="tank"?16:9;S.shake=8;particle(m.x,H-165,"#ff5876",12,4);if(S.cannonHP<=0){endRun(false,"Оборона прорвана");return;}}
     }
     m.phase+=.09*k;
   }
@@ -233,7 +236,7 @@ function update(dt) {
     if(!a.dead){const key=cx+":"+cy;if(!grid.has(key))grid.set(key,[]);grid.get(key).push(a);}
   }
   S.mobs=S.mobs.filter(m=>!m.dead);
-  if(S.reserve<=0 && !S.mobs.some(m=>m.team==="blue")) endRun(false,"Бойцы закончились");
+  S.crowd=S.mobs.filter(m=>m.team==="blue"&&!m.dead).length;
 }
 function drawBackground(t) {
   const bg=ctx.createLinearGradient(0,0,0,H);
@@ -312,7 +315,7 @@ function drawCannon(t) {
   rounded(-54,-24,108,88,23);ctx.fillStyle=metal;ctx.fill();
   rounded(-20,-72,40,67,13);ctx.fillStyle="#c9f4ff";ctx.fill();
   ctx.shadowBlur=0;rounded(-35,26,70,25,10);ctx.fillStyle="#15364b";ctx.fill();
-  ctx.fillStyle="#fff";ctx.font="900 22px system-ui";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(String(S.reserve),0,39);
+  ctx.fillStyle="#fff";ctx.font="900 22px system-ui";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText("∞",0,39);
   ctx.restore();
 }
 function drawHud() {
