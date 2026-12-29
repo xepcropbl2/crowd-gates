@@ -66,6 +66,16 @@ async def db_init():
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
         """)
+        cur = await db.execute("PRAGMA table_info(users)")
+        columns = {row[1] for row in await cur.fetchall()}
+        for name, definition in [
+            ("fire_rate", "INTEGER DEFAULT 1"),
+            ("cannon_hp", "INTEGER DEFAULT 1"),
+            ("rating", "INTEGER DEFAULT 0"),
+            ("damage", "INTEGER DEFAULT 1"),
+        ]:
+            if name not in columns:
+                await db.execute(f"ALTER TABLE users ADD COLUMN {name} {definition}")
         await db.commit()
 
 
@@ -160,25 +170,50 @@ async def profile(u: dict = Depends(verify)):
 
 @app.post("/api/run/finish")
 async def run_finish(payload: dict, u: dict = Depends(verify)):
-    win = bool(payload.get("win"))
-    level = int(payload.get("level", 1))
-    reward = 0
-    if win:
-        reward = min(200, 10 * level)
-        await add_coins(u["id"], reward)
-        await bump_level(u["id"])
-    await add_run(u["id"], level, "win" if win else "lose", reward)
+    if type(payload.get("win")) is not bool:
+        raise HTTPException(400, "win must be boolean")
     user = await get_user(u["id"])
-    return {"reward": reward, "user": user}
+    level = int(user["level"])
+    kills = max(0, min(500, int(payload.get("kills", 0))))
+    survived = max(0, min(3600, int(payload.get("survived", 0))))
+    reward = min(200, 5 + level * (12 if payload["win"] else 3) + kills // 3 + survived // 20)
+    rating_gain = level * 20 + kills * 3 + survived // 2 if payload["win"] else kills + survived // 4
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("UPDATE users SET coins=coins+?, rating=rating+? WHERE telegram_id=?", (reward, rating_gain, u["id"]))
+        if payload["win"]:
+            await db.execute("UPDATE users SET level=level+1 WHERE telegram_id=?", (u["id"],))
+        await db.execute("INSERT INTO runs(telegram_id,level,result,reward) VALUES(?,?,?,?)", (u["id"], level, "win" if payload["win"] else "lose", reward))
+        await db.commit()
+    return {"reward": reward, "rating_gain": rating_gain, "user": await get_user(u["id"])}
 
+
+@app.post("/api/upgrade")
+async def upgrade(payload: dict, u: dict = Depends(verify)):
+    choices = {"crowd": ("start_count", 3, 10), "speed": ("fire_rate", 1, 15), "cannon": ("cannon_hp", 20, 12), "damage": ("damage", 1, 18)}
+    choice = payload.get("choice")
+    if choice not in choices:
+        raise HTTPException(400, "unknown upgrade")
+    column, increment, base_cost = choices[choice]
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT coins, " + column + " FROM users WHERE telegram_id=?", (u["id"],))
+        row = await cur.fetchone()
+        if not row:
+            raise HTTPException(404, "user not found")
+        cost = base_cost * (int(row[column]) + 1)
+        if row["coins"] < cost:
+            raise HTTPException(400, "not enough coins")
+        await db.execute("UPDATE users SET coins=coins-?, " + column + "=" + column + "+? WHERE telegram_id=?", (cost, increment, u["id"]))
+        await db.commit()
+    return {"user": await get_user(u["id"]), "cost": cost}
 
 @app.get("/api/leaderboard")
 async def leaderboard():
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         cur = await db.execute(
-            "SELECT telegram_id, username, level, coins "
-            "FROM users ORDER BY level DESC, coins DESC LIMIT 20"
+            "SELECT telegram_id, username, level, coins, rating "
+            "FROM users ORDER BY rating DESC, level DESC LIMIT 20"
         )
         return [dict(r) for r in await cur.fetchall()]
 
