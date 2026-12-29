@@ -44,8 +44,7 @@ bot = Bot(
     default=DefaultBotProperties(parse_mode=ParseMode.HTML),
 ) if BOT_TOKEN else None
 dp = Dispatcher()
-WEBHOOK_PATH = "/telegram/webhook"
-WEBHOOK_SECRET = hmac.new(BOT_TOKEN.encode(), b"crowd-gates-telegram-webhook", hashlib.sha256).hexdigest() if BOT_TOKEN else ""
+bot_task = None
 
 
 
@@ -179,39 +178,26 @@ def verify(x_init_data: str = Header(None, alias="X-Init-Data")) -> dict:
 
 @app.on_event("startup")
 async def _startup():
+    global bot_task
     await db_init()
     if bot:
-        # Webhook avoids competing long-polling workers during Render restarts/deploys.
-        webhook_url = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/") + WEBHOOK_PATH
-        if not webhook_url.startswith("https://"):
-            raise RuntimeError("RENDER_EXTERNAL_URL must be set to an HTTPS URL for the Telegram webhook")
-        await bot.set_webhook(
-            url=webhook_url,
-            secret_token=WEBHOOK_SECRET,
-            allowed_updates=dp.resolve_used_update_types(),
-            drop_pending_updates=False,
+        # Clear any webhook left by the interrupted migration before polling.
+        await bot.delete_webhook(drop_pending_updates=False)
+        bot_task = asyncio.create_task(
+            dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
         )
-
-
-@app.post(WEBHOOK_PATH)
-async def telegram_webhook(
-    request: Request,
-    secret: str = Header(None, alias="X-Telegram-Bot-Api-Secret-Token"),
-):
-    if not bot or not secret or not hmac.compare_digest(secret, WEBHOOK_SECRET):
-        raise HTTPException(403, "forbidden")
-    try:
-        from aiogram.types import Update
-        update = Update.model_validate(await request.json(), context={"bot": bot})
-        await dp.feed_update(bot, update)
-    except Exception:
-        # Return a failure so Telegram can retry transient processing errors.
-        raise HTTPException(500, "update processing failed")
-    return {"ok": True}
 
 
 @app.on_event("shutdown")
 async def _shutdown():
+    global bot_task
+    if bot_task and not bot_task.done():
+        bot_task.cancel()
+        try:
+            await bot_task
+        except asyncio.CancelledError:
+            pass
+    bot_task = None
     if bot:
         await bot.session.close()
 
