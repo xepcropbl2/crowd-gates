@@ -16,7 +16,7 @@ canvas.width = W * DPR;
 canvas.height = H * DPR;
 ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
 
-const MAX_ACTIVE_UNITS = 140;
+const MAX_ACTIVE_UNITS = 120;
 const S = {
   state: "loading", user: null, level: 1, rating: 0,
   cannonX: W / 2, crowd: 18, reserve: 18, mobs: [], gates: [],
@@ -26,7 +26,7 @@ const S = {
   dragging: false, runStarting: false, finishPending: false, menuSelection: 0,
   finishError: "", upgradeBusy: false, upgradeError: "",
   nextGateId: 1, lastFrame: performance.now(), shake: 0,
-  spawnIndex: 0, nextRangedAt: 0,
+  spawnIndex: 0, nextRangedAt: 0, enemyWaveIndex: 0,
   toast: "", toastUntil: 0, boss: null, bossEligible: false, bossSpawned: false, bossDefeated: false, bossPhase: false, eliteBuff: null
 };
 const API = location.origin;
@@ -36,23 +36,32 @@ function fireDelayFor(level) {
   const rank=Math.max(0,(Number(level)||1)-1);
   return Math.max(58,260/Math.pow(1.12,rank));
 }
+const ROUTE_LANES=[105,275,445,615];
 function routeLaneX(route) {
-  return [150,360,570][clamp(Math.round(route),0,2)];
+  return ROUTE_LANES[clamp(Math.round(route),0,ROUTE_LANES.length-1)];
 }
 function routeIndexForX(x) {
-  return x<240?0:x>480?2:1;
+  let best=0,dist=Infinity;
+  for(let i=0;i<ROUTE_LANES.length;i++){
+    const d=Math.abs(x-ROUTE_LANES[i]);
+    if(d<dist){dist=d;best=i;}
+  }
+  return best;
 }
 function routeXAt(route,y,originX=360) {
-  const lane=routeLaneX(route);
+  const lane=routeLaneX(route),progress=clamp((980-y)/760,0,1);
   if(y>=980) {
-    const t=clamp((1105-y)/125,0,1), eased=t*t*(3-2*t);
-    return originX+(lane-originX)*eased;
+    const t=clamp((1105-y)/125,0,1),e=t*t*(3-2*t);
+    return originX+(lane-originX)*e;
   }
   if(y<=220) {
-    const t=clamp((220-y)/75,0,1);
-    return lane+(360-lane)*t;
+    const t=clamp((220-y)/75,0,1),e=t*t*(3-2*t);
+    return lane+(360-lane)*e;
   }
-  return lane;
+  const fade=Math.sin(progress*Math.PI);
+  const weave=(Math.sin(progress*Math.PI*2+route*.82)*25+
+    Math.sin(progress*Math.PI*4+route*1.17)*10)*fade;
+  return lane+weave;
 }
 
 async function api(path, body) {
@@ -123,23 +132,15 @@ function tacticalGateType() {
 }
 function makeGateRow(y,index) {
   const rowId="row"+index;
-  // Three gates are aligned with the three physical routes.
-  const types=[gateType(),tacticalGateType(),tacticalGateType()];
+  const types=[gateType(),gateType(),tacticalGateType(),tacticalGateType()];
   for(let i=types.length-1;i>0;i--){
     const j=Math.floor(Math.random()*(i+1));
     [types[i],types[j]]=[types[j],types[i]];
   }
-  const row=[0,1,2].map(route=>makeGate(
-    routeLaneX(route),y+rand(-9,9),types[route],
-    {rowId,lane:["left","center","right"][route],w:136,route}
+  return ROUTE_LANES.map((_,route)=>makeGate(
+    routeXAt(route,y),y,types[route],
+    {rowId,lane:["A","B","C","D"][route],w:126,route}
   ));
-  if(S.level>=7 && Math.random()<.05 && S.mobs.length<MAX_ACTIVE_UNITS-4) {
-    row.push(makeGate(360,y+88,Math.random()<.88?"x5":"x10",{
-      rowId:rowId+"bonus",lane:"bonus",w:112,moving:true,baseX:360,amplitude:155,
-      moveRate:rand(.0007,.001),phase:rand(0,6.28)
-    }));
-  }
-  return row;
 }
 function makeGates() {
   // Three visible decisions at the start; new rows enter at a steady rhythm.
@@ -147,6 +148,7 @@ function makeGates() {
 }
 function reset(level) {
   S.level = Math.max(1, level || 1);
+  S.enemyWaveIndex=0;
   S.mobs.length = 0; S.particles.length = 0; S.gates = makeGates();
   S.elapsed = 0; S.lastShot = 0; S.lastWave = 0; S.kills = 0;
   S.spawnIndex = 0; S.nextRangedAt = 0; S.nextGateAt = 6200; S.nextGateRow = 3;
@@ -189,24 +191,28 @@ function spawnBlue(x) {
   S.mobs.push(unit);
 }
 function spawnRed() {
-  const alive = S.mobs.reduce((n,m)=>n+(m.team==="red"&&!m.dead?1:0),0);
-  // Enemy assaults arrive as real waves, not tiny groups.
-  const count = Math.min(12,4+Math.floor((S.level-1)*0.45));
-  const scale = 1 + Math.min(1.8,(S.level-1)*0.115);
-  const damageScale = 1 + Math.min(1.5,(S.level-1)*0.085);
-  const speed = Math.min(5.2,2.25+S.level*.075);
-  for(let i=0;i<count && alive+i<60 && S.mobs.length<MAX_ACTIVE_UNITS;i++){
-    const r=Math.random(), kind=r<.2?"tank":r<.55?"runner":"soldier";
+  const alive=S.mobs.reduce((n,m)=>n+(m.team==="red"&&!m.dead?1:0),0);
+  const count=Math.min(12,5+Math.floor((S.level-1)*.45));
+  const scale=1+Math.min(1.8,(S.level-1)*.115);
+  const damageScale=1+Math.min(1.5,(S.level-1)*.085);
+  const speed=Math.min(5.2,2.25+S.level*.075);
+  const primary=(routeIndexForX(S.cannonX)+S.enemyWaveIndex)%ROUTE_LANES.length;
+  const secondary=(primary+(S.enemyWaveIndex%2?1:3))%ROUTE_LANES.length;
+  S.enemyWaveIndex++;
+  for(let i=0;i<count&&alive+i<60&&S.mobs.length<MAX_ACTIVE_UNITS;i++){
+    const r=Math.random(),kind=r<.2?"tank":r<.55?"runner":"soldier";
+    const route=i<Math.ceil(count*.68)?primary:secondary;
+    const originX=clamp(S.cannonX,42,W-42),y=rand(138,168);
     S.mobs.push({
-      x:rand(45,W-45),y:rand(138,168),prevY:150,team:"red",kind,
+      x:routeXAt(route,y,originX)+rand(-12,12),originX,route,
+      y,prevY:y,team:"red",kind,
       hp:Math.ceil((kind==="tank"?4:kind==="runner"?2:1)*scale),
       maxHp:Math.ceil((kind==="tank"?4:kind==="runner"?2:1)*scale),
       damage:(kind==="tank"?2.2:kind==="runner"?1.35:1)*damageScale,
       speed:kind==="runner"?speed*1.3:kind==="tank"?speed*.72:speed,
       radius:kind==="tank"?28:kind==="runner"?18:21,
       mass:kind==="tank"?3.85:kind==="runner"?1.05:1.38,
-      vx:rand(-.28,.28),vy:0,contactCooldown:0,
-      phase:rand(0,6)
+      vx:rand(-.18,.18),vy:0,contactCooldown:0,phase:rand(0,6)
     });
   }
 }
@@ -242,8 +248,17 @@ function beginBossPhase(){
   S.bossSpawned=true;S.bossPhase=true;S.bossDefeated=false;S.dragging=false;
   // Remove only attackers. Keep the existing gate course alive for the bonus fight.
   S.mobs=S.mobs.filter(m=>m.team==="blue"&&!m.dead);S.lastWave=S.elapsed;S.lastShot=0;
-  const hp=260+S.level*55;
-  S.boss={x:rand(170,550),y:500,targetX:rand(90,630),targetY:rand(330,700),nextMoveAt:S.elapsed+900,hp,maxHp:hp,radius:54,timer:55000,attackAt:0,hitAt:0,flash:0};
+  const type=["crusher","hunter","artillery"][(S.level-2)%3];
+  const specs={
+    crusher:{hp:920+S.level*90,radius:66,timer:82000,moveEvery:3000,attackEvery:3400,moveRate:.00048},
+    hunter:{hp:520+S.level*65,radius:43,timer:70000,moveEvery:620,attackEvery:2800,moveRate:.0032},
+    artillery:{hp:760+S.level*80,radius:55,timer:78000,moveEvery:3600,attackEvery:2450,moveRate:.0007}
+  };
+  const spec=specs[type];
+  S.boss={type,x:rand(170,550),y:type==="artillery"?410:500,targetX:rand(90,630),targetY:rand(330,700),
+    nextMoveAt:S.elapsed+spec.moveEvery,moveEvery:spec.moveEvery,moveRate:spec.moveRate,
+    hp:spec.hp,maxHp:spec.hp,radius:spec.radius,timer:spec.timer,attackAt:S.elapsed+1900,
+    attackEvery:spec.attackEvery,hitAt:0,flash:0,warning:null};
   S.toast="БОНУСНЫЙ ЭТАП: ОХОТА НА БОССА";S.toastUntil=performance.now()+3600;
 }
 function completeStage(win,reason=""){
@@ -319,6 +334,7 @@ function update(dt) {
   // Gates remain active during the boss round: troops can still gain multipliers and tactical buffs.
   for(const g of S.gates) {
     g.prevY=g.y; g.y+=1.05*k; g.pulse+=.045*k;
+    if(Number.isInteger(g.route))g.x=routeXAt(g.route,g.y);
     if(g.moving) g.x=g.baseX+Math.sin(S.elapsed*g.moveRate+g.phase)*g.amplitude;
   }
   S.gates=S.gates.filter(g=>g.y<=H+100);
@@ -332,12 +348,54 @@ function update(dt) {
     S.lastShot=now; spawnBlue(S.cannonX);
   }
   if(S.boss){
-    const b=S.boss;b.timer-=dt;
-    if(S.elapsed>=b.nextMoveAt){b.targetX=rand(90,630);b.targetY=rand(300,880);b.nextMoveAt=S.elapsed+rand(900,1700);}
-    const move=1-Math.exp(-dt*.00105);
+    const b=S.boss;b.timer-=dt;b.flash=Math.max(0,b.flash-dt);
+    if(S.elapsed>=b.nextMoveAt){
+      if(b.type==="artillery"){b.targetX=rand(150,570);b.targetY=rand(340,470);}
+      else {b.targetX=rand(85,635);b.targetY=rand(300,850);}
+      b.nextMoveAt=S.elapsed+b.moveEvery;
+    }
+    const move=1-Math.exp(-dt*b.moveRate);
     b.x+=(b.targetX-b.x)*move;b.y+=(b.targetY-b.y)*move;
-    b.flash=Math.max(0,b.flash-dt);
-    if(b.timer<=0){S.boss=null;S.bossPhase=false;S.mobs=[];completeStage(true);return;}
+    if(b.warning&&S.elapsed>=b.warning.until){
+      const w=b.warning;
+      if(w.kind==="slam"||w.kind==="blast"){
+        for(const unit of S.mobs){
+          if(unit.dead||unit.team!=="blue")continue;
+          const dx=unit.x-w.x,dy=unit.y-w.y;
+          if(dx*dx+dy*dy<w.radius*w.radius){
+            if((unit.shield||0)>0)unit.shield--;else unit.hp-=w.damage;
+            const d=Math.max(1,Math.hypot(dx,dy));unit.vx+=dx/d*7;unit.vy+=dy/d*5;
+            particle(unit.x,unit.y,"#ff987e",3,2.5);
+            if(unit.hp<=0)unit.dead=true;
+          }
+        }
+      } else if(w.kind==="dash"){
+        const dx=w.toX-w.fromX,dy=w.toY-w.fromY,len2=dx*dx+dy*dy;
+        for(const unit of S.mobs){
+          if(unit.dead||unit.team!=="blue")continue;
+          const t=clamp(((unit.x-w.fromX)*dx+(unit.y-w.fromY)*dy)/(len2||1),0,1);
+          const px=w.fromX+dx*t,py=w.fromY+dy*t;
+          if((unit.x-px)**2+(unit.y-py)**2<82*82){
+            if((unit.shield||0)>0)unit.shield--;else unit.hp-=2;
+            unit.vx+=(dx/(Math.sqrt(len2)||1))*9;unit.vy+=(dy/(Math.sqrt(len2)||1))*9;
+            particle(unit.x,unit.y,"#ff7192",4,3);
+            if(unit.hp<=0)unit.dead=true;
+          }
+        }
+        b.x=w.toX;b.y=w.toY;
+      }
+      b.warning=null;b.attackAt=S.elapsed+b.attackEvery;
+    }
+    if(!b.warning&&S.elapsed>=b.attackAt){
+      if(b.type==="crusher")b.warning={kind:"slam",x:b.x,y:b.y,radius:235,damage:2,until:S.elapsed+950};
+      else if(b.type==="hunter")b.warning={kind:"dash",fromX:b.x,fromY:b.y,toX:rand(80,640),toY:rand(280,900),until:S.elapsed+560};
+      else {
+        const counts=ROUTE_LANES.map((_,route)=>S.mobs.filter(m=>!m.dead&&m.team==="blue"&&m.route===route).length);
+        const route=counts.indexOf(Math.max(...counts));
+        b.warning={kind:"blast",x:routeXAt(route,850),y:850,radius:132,damage:2.5,until:S.elapsed+1050};
+      }
+    }
+    if(b.timer<=0){completeStage(false,"Время боя с боссом истекло");return;}
   }
   const waveDelay=Math.max(1450,2400-S.level*55);
   if(!S.bossPhase&&now-S.lastWave>=waveDelay){S.lastWave=now;spawnRed();}
@@ -354,10 +412,9 @@ function update(dt) {
       // Keep normal lane movement during boss combat. Units still cross and activate gates;
       // the boss is damaged when they naturally pass close to it.
       m.y-=m.speed*k;
-      // The cannon chooses a route at launch; units follow the curved track automatically.
       if(Number.isInteger(m.route)){
         const targetX=routeXAt(m.route,m.y,m.originX??m.x);
-        m.x+=(targetX-m.x)*(1-Math.pow(.72,k));
+        m.x+=(targetX-m.x)*(1-Math.pow(.48,k));
       }
       for(const g of S.gates){
         if(Math.abs(m.y-g.y)>100 || m.passed.has(g.id)) continue;
@@ -388,7 +445,7 @@ function update(dt) {
         m.dead=true;
         if(S.bossPhase&&S.boss){
           // Units keep their lane and gate path, then contribute to the boss assault at the top.
-          S.boss.hp-=Math.max(.7,m.damage||1)*1.35;
+          S.boss.hp-=Math.max(.7,m.damage||1)*.48;
           S.boss.flash=100;
           particle(m.x,150,"#ffd36e",3,1.8);
         }else{
@@ -399,6 +456,10 @@ function update(dt) {
       }
     } else {
       m.y+=m.speed*k;
+      if(Number.isInteger(m.route)){
+        const targetX=routeXAt(m.route,m.y,m.originX??S.cannonX);
+        m.x+=(targetX-m.x)*(1-Math.pow(.48,k));
+      }
       if(m.y>H-168){m.dead=true;S.cannonHP-=m.damage?m.damage*8:(m.kind==="tank"?18:10);S.shake=8;if(S.mobs.length<100)particle(m.x,H-165,"#ff5876",6,2.5);if(S.cannonHP<=0){endRun(false,"Оборона прорвана");return;}}
     }
     m.phase+=.09*k;
@@ -486,26 +547,26 @@ function drawBackground(t) {
   drawRouteNetwork(t);
 }
 function drawRouteNetwork(t) {
-  const active=routeIndexForX(S.cannonX),lanes=[150,360,570];
+  const active=routeIndexForX(S.cannonX);
   ctx.save();
-  for(let i=0;i<3;i++){
-    const x=lanes[i],selected=i===active;
-    ctx.lineCap="round";ctx.lineJoin="round";
-    ctx.beginPath();ctx.moveTo(360,1120);
-    ctx.bezierCurveTo(360,1060,x,1030,x,960);
-    ctx.lineTo(x,285);
-    ctx.bezierCurveTo(x,220,360,190,360,150);
-    ctx.strokeStyle="rgba(2,10,20,.62)";ctx.lineWidth=selected?146:132;ctx.stroke();
-    ctx.strokeStyle=selected?"rgba(70,221,255,.32)":"rgba(91,174,205,.12)";
-    ctx.lineWidth=selected?5:3;ctx.stroke();
-    ctx.setLineDash([13,19]);
-    ctx.strokeStyle=selected?"rgba(147,239,255,.62)":"rgba(124,191,211,.22)";
-    ctx.lineWidth=2;ctx.stroke();ctx.setLineDash([]);
-    for(const y of [900,760,620,480,340]){
-      const pulse=(t*.0007+i*.22+y*.01)%1;
-      ctx.fillStyle=selected?"rgba(121,235,255,.24)":"rgba(130,192,211,.10)";
-      ctx.beginPath();ctx.arc(x,y+(pulse-.5)*8,3,0,Math.PI*2);ctx.fill();
+  for(let route=0;route<ROUTE_LANES.length;route++){
+    const selected=route===active;
+    ctx.beginPath();
+    for(let step=0;step<=32;step++){
+      const y=1120-step*(970/32),x=routeXAt(route,y);
+      if(step===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);
     }
+    ctx.lineJoin="round";ctx.lineCap="round";
+    ctx.strokeStyle="rgba(2,10,20,.82)";ctx.lineWidth=selected?158:146;ctx.stroke();
+    ctx.strokeStyle=selected?"rgba(49,190,225,.19)":"rgba(75,135,166,.12)";
+    ctx.lineWidth=selected?144:132;ctx.stroke();
+    ctx.setLineDash([20,22]);
+    ctx.strokeStyle=selected?"rgba(126,232,255,.62)":"rgba(146,195,211,.24)";
+    ctx.lineWidth=3;ctx.stroke();ctx.setLineDash([]);
+    const top=routeXAt(route,310),bottom=routeXAt(route,920);
+    ctx.fillStyle=selected?"rgba(91,221,255,.16)":"rgba(151,194,210,.08)";
+    ctx.beginPath();ctx.arc(top,310,8,0,Math.PI*2);ctx.fill();
+    ctx.beginPath();ctx.arc(bottom,920,8,0,Math.PI*2);ctx.fill();
   }
   ctx.restore();
 }
@@ -541,13 +602,46 @@ function drawGate(g,t) {
 }
 function drawBoss(){
   if(!S.boss)return;
-  const b=S.boss;ctx.save();ctx.translate(b.x,b.y);
-  ctx.shadowColor="#ff496f";ctx.shadowBlur=32;
-  ctx.fillStyle=b.flash>0?"#fff0c9":"#8e294d";ctx.beginPath();ctx.arc(0,0,b.radius,0,Math.PI*2);ctx.fill();
-  ctx.shadowBlur=0;ctx.lineWidth=7;ctx.strokeStyle="#ff8ca4";ctx.stroke();
-  ctx.fillStyle="#ffd5df";ctx.beginPath();ctx.arc(-18,-8,7,0,Math.PI*2);ctx.arc(18,-8,7,0,Math.PI*2);ctx.fill();
-  ctx.strokeStyle="#ffd5df";ctx.lineWidth=5;ctx.beginPath();ctx.arc(0,13,22,.15,Math.PI-.15);ctx.stroke();
-  text("БОСС",0,-b.radius-18,15,"#ffd3dc",950);
+  const b=S.boss;
+  if(b.warning){
+    const w=b.warning;ctx.save();
+    ctx.fillStyle="rgba(255,66,100,.13)";ctx.strokeStyle="rgba(255,105,130,.9)";
+    ctx.lineWidth=5;ctx.setLineDash([12,10]);
+    if(w.kind==="dash"){
+      ctx.beginPath();ctx.moveTo(w.fromX,w.fromY);ctx.lineTo(w.toX,w.toY);ctx.stroke();
+      ctx.beginPath();ctx.arc(w.toX,w.toY,82,0,Math.PI*2);ctx.fill();ctx.stroke();
+    }else{
+      ctx.beginPath();ctx.arc(w.x,w.y,w.radius,0,Math.PI*2);ctx.fill();ctx.stroke();
+    }
+    ctx.setLineDash([]);ctx.restore();
+  }
+  const colors={crusher:["#a64b37","#ffb06e"],hunter:["#762d68","#ff82c8"],artillery:["#345a91","#82c8ff"]};
+  const color=colors[b.type]||colors.crusher;
+  ctx.save();ctx.translate(b.x,b.y);ctx.rotate(b.type==="hunter"?Math.sin(S.elapsed*.006)*.16:0);
+  ctx.shadowColor=color[1];ctx.shadowBlur=34;
+  ctx.fillStyle=b.flash>0?"#fff0c9":color[0];
+  ctx.beginPath();
+  if(b.type==="crusher"){
+    for(let i=0;i<8;i++){const a=i*Math.PI/4-Math.PI/8,r=b.radius*(i%2?.91:1.12);const x=Math.cos(a)*r,y=Math.sin(a)*r;if(!i)ctx.moveTo(x,y);else ctx.lineTo(x,y);}ctx.closePath();
+  }else if(b.type==="hunter"){
+    ctx.moveTo(0,-b.radius*1.35);ctx.lineTo(b.radius*.8,-b.radius*.25);ctx.lineTo(b.radius*1.15,b.radius*.5);ctx.lineTo(0,b.radius*.92);ctx.lineTo(-b.radius*1.15,b.radius*.5);ctx.lineTo(-b.radius*.8,-b.radius*.25);ctx.closePath();
+  }else{
+    ctx.roundRect(-b.radius,-b.radius*.78,b.radius*2,b.radius*1.56,14);
+  }
+  ctx.fill();ctx.shadowBlur=0;ctx.lineWidth=6;ctx.strokeStyle=color[1];ctx.stroke();
+  ctx.fillStyle="#fff0d6";
+  if(b.type==="crusher"){
+    ctx.fillRect(-b.radius*.58,-8,b.radius*1.16,15);
+    ctx.fillRect(-b.radius*.82,b.radius*.42,b.radius*1.64,13);
+  }else if(b.type==="hunter"){
+    ctx.beginPath();ctx.arc(0,-5,9,0,Math.PI*2);ctx.fill();
+    ctx.beginPath();ctx.moveTo(-b.radius*.7,15);ctx.lineTo(0,30);ctx.lineTo(b.radius*.7,15);ctx.stroke();
+  }else{
+    ctx.beginPath();ctx.arc(0,0,b.radius*.36,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle="#183a64";ctx.beginPath();ctx.arc(0,0,b.radius*.19,0,Math.PI*2);ctx.fill();
+  }
+  const names={crusher:"РАЗРУШИТЕЛЬ",hunter:"ОХОТНИК",artillery:"АРТИЛЛЕРИЯ"};
+  text(names[b.type],0,-b.radius-24,14,"#fff0d8",950);
   ctx.restore();
 }
 function drawUnit(m,t) {
@@ -593,9 +687,10 @@ function drawHud() {
   text("БОЙЦЫ  "+S.mobs.filter(m=>m.team==="blue"&&!m.dead).length,360,298,16,"#bfeeff",800);
   text("УБИЙСТВА  "+S.kills,600,298,16,"#ff9aaa",800);
   if(S.boss){
-    panel(165,112,390,48,14,"rgba(62,23,37,.94)","rgba(255,116,132,.75)");
-    text("БОСС · "+Math.ceil(S.boss.timer/1000)+" СЕК",360,128,13,"#ffd1d8",900);
-    bar(185,143,350,7,S.boss.hp/S.boss.maxHp,"#ff637f");
+    panel(145,108,430,54,14,"rgba(62,23,37,.94)","rgba(255,116,132,.75)");
+    const bossNames={crusher:"РАЗРУШИТЕЛЬ · ТЯЖЁЛЫЙ УДАР",hunter:"ОХОТНИК · СКОРОСТНЫЕ РЫВКИ",artillery:"АРТИЛЛЕРИЯ · УДАР ПО ДОРОЖКЕ"};
+    text(bossNames[S.boss.type]+" · "+Math.ceil(S.boss.timer/1000)+" СЕК",360,125,12,"#ffd1d8",900);
+    bar(165,147,390,7,S.boss.hp/S.boss.maxHp,"#ff637f");
   }
   if(S.state==="playing") {
     panel(612,42,76,54,14,"rgba(7,19,34,.9)","rgba(123,209,235,.35)");
@@ -713,7 +808,7 @@ function hit(x,y,c){return x>=c.x&&x<=c.x+288&&y>=c.y&&y<=c.y+94;}
 function savePausedGame(){
   try{
     const snapshot={level:S.level,runId:S.runId,elapsed:S.elapsed,lastShot:S.lastShot,lastWave:S.lastWave,
-      nextGateId:S.nextGateId,spawnIndex:S.spawnIndex,nextRangedAt:S.nextRangedAt,
+      nextGateId:S.nextGateId,spawnIndex:S.spawnIndex,enemyWaveIndex:S.enemyWaveIndex,nextRangedAt:S.nextRangedAt,
        nextGateAt:S.nextGateAt,nextGateRow:S.nextGateRow,
       cannonX:S.cannonX,baseHP:S.baseHP,baseMaxHP:S.baseMaxHP,cannonHP:S.cannonHP,cannonMaxHP:S.cannonMaxHP,
       kills:S.kills,mobs:S.mobs.map(m=>({...m,passed:[...(m.passed||[])]})),gates:S.gates,particles:S.particles,
