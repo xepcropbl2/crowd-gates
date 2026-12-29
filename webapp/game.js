@@ -450,6 +450,8 @@ function update(dt) {
     const b=S.boss;
     // Every nearby troop attacks independently; one unit no longer blocks the whole squad's damage.
     // The wider attack radius lets troops strike while continuing straight ahead, without homing.
+    const attackers=S.mobs.reduce((n,m)=>n+(!m.dead&&m.team==="blue"&&((m.x-b.x)**2+(m.y-b.y)**2<(b.radius+unitRadius(m)+135)**2)?1:0),0);
+    const squadDps=clamp(70+attackers*.38,70,115);
     for(const unit of S.mobs){
       if(unit.dead||unit.team!=="blue")continue;
       const dx=unit.x-b.x,dy=unit.y-b.y;
@@ -457,8 +459,6 @@ function update(dt) {
       if(dx*dx+dy*dy<attackRadius*attackRadius && S.elapsed>=(unit.bossHitAt||0)){
         unit.bossHitAt=S.elapsed+650;
         const typeBonus=unit.kind==="marksman"?1.35:unit.kind==="heavy"?1.2:1;
-        const attackers=S.mobs.reduce((n,m)=>n+(!m.dead&&m.team==="blue"&&((m.x-b.x)**2+(m.y-b.y)**2<(b.radius+unitRadius(m)+135)**2)?1:0),0);
-        const squadDps=clamp(70+attackers*.38,70,115);
         b.hp-=squadDps/Math.max(1,attackers)*.65*typeBonus;
         b.flash=90;particle((unit.x+b.x)/2,(unit.y+b.y)/2,"#ffd36e",2,1.8);
       }
