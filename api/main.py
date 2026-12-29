@@ -15,6 +15,7 @@ from aiogram import Bot, Dispatcher
 from aiogram.filters import CommandStart
 from aiogram.types import (
     Message,
+    Update,
     WebAppInfo,
     InlineKeyboardMarkup,
     InlineKeyboardButton,
@@ -54,7 +55,8 @@ bot = Bot(
     default=DefaultBotProperties(parse_mode=ParseMode.HTML),
 ) if BOT_TOKEN else None
 dp = Dispatcher()
-bot_task = None
+WEBHOOK_SECRET = hashlib.sha256(f"crowd-gates:{BOT_TOKEN}".encode()).hexdigest()[:48] if BOT_TOKEN else ""
+
 
 
 
@@ -188,26 +190,35 @@ def verify(x_init_data: str = Header(None, alias="X-Init-Data")) -> dict:
 
 @app.on_event("startup")
 async def _startup():
-    global bot_task
     await db_init()
     if bot:
-        # Clear any webhook left by the interrupted migration before polling.
-        await bot.delete_webhook(drop_pending_updates=False)
-        bot_task = asyncio.create_task(
-            dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
+        # Webhooks avoid competing getUpdates pollers during Render deployments.
+        await bot.set_webhook(
+            url=f"{WEBAPP_URL}telegram/webhook",
+            secret_token=WEBHOOK_SECRET,
+            allowed_updates=dp.resolve_used_update_types(),
+            drop_pending_updates=False,
         )
+
+
+@app.post("/telegram/webhook")
+async def telegram_webhook(request: Request):
+    if not bot:
+        raise HTTPException(503, "bot is not configured")
+    supplied_secret = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+    if not hmac.compare_digest(supplied_secret, WEBHOOK_SECRET):
+        raise HTTPException(403, "invalid webhook secret")
+    try:
+        payload = await request.json()
+        update = Update.model_validate(payload, context={"bot": bot})
+    except Exception as exc:
+        raise HTTPException(400, "invalid Telegram update") from exc
+    await dp.feed_update(bot, update)
+    return {"ok": True}
 
 
 @app.on_event("shutdown")
 async def _shutdown():
-    global bot_task
-    if bot_task and not bot_task.done():
-        bot_task.cancel()
-        try:
-            await bot_task
-        except asyncio.CancelledError:
-            pass
-    bot_task = None
     if bot:
         await bot.session.close()
 
