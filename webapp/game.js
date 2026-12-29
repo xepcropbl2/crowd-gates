@@ -1,720 +1,452 @@
-const tg = window.Telegram.WebApp;
-tg.ready();
-tg.expand();
-tg.setHeaderColor?.("#0e0f14");
-tg.setBackgroundColor?.("#0e0f14");
+(() => {
+"use strict";
+
+const tg = window.Telegram?.WebApp || {};
+tg.ready?.();
+tg.expand?.();
+tg.setHeaderColor?.("#081321");
+tg.setBackgroundColor?.("#081321");
 tg.disableVerticalSwipes?.();
 
 const W = 720, H = 1280;
 const canvas = document.getElementById("c");
-const ctx = canvas.getContext("2d");
+const ctx = canvas.getContext("2d", { alpha: false });
+const DPR = Math.min(window.devicePixelRatio || 1, 2.5);
+canvas.width = W * DPR;
+canvas.height = H * DPR;
+ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
 
-const dpr = Math.min(window.devicePixelRatio || 1, 3);
-canvas.width = W * dpr;
-canvas.height = H * dpr;
-ctx.scale(dpr, dpr);
+const S = {
+  state: "loading", user: null, level: 1, coins: 0, rating: 0,
+  cannonX: W / 2, crowd: 18, reserve: 18, mobs: [], gates: [],
+  particles: [], stars: [], elapsed: 0, lastShot: 0, lastWave: 0,
+  baseHP: 160, baseMaxHP: 160, cannonHP: 100, cannonMaxHP: 100,
+  kills: 0, reward: 0, ratingGain: 0, runId: null,
+  dragging: false, runStarting: false, finishPending: false,
+  finishError: "", upgradeBusy: false, upgradeError: "",
+  nextGateId: 1, lastFrame: performance.now(), shake: 0,
+  toast: "", toastUntil: 0
+};
+const API = location.origin;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const rand = (a, b) => a + Math.random() * (b - a);
 
-function getGameViewport() {
-  const visual = window.visualViewport;
-  // On iOS Telegram can briefly report a stable viewport taller than the
-  // actual WKWebView content area. Use the smallest valid measurement so the
-  // 720x1280 canvas can never extend underneath Telegram's own top bar.
-  const widths = [
-    Number(tg.viewportWidth),
-    visual?.width,
-    window.innerWidth,
-    document.documentElement.clientWidth
-  ].filter(v => Number.isFinite(v) && v > 0);
-  const heights = [
-    Number(tg.viewportStableHeight),
-    Number(tg.viewportHeight),
-    visual?.height,
-    window.innerHeight,
-    document.documentElement.clientHeight
-  ].filter(v => Number.isFinite(v) && v > 0);
-  return {
-    width: Math.max(1, Math.min(...widths)),
-    height: Math.max(1, Math.min(...heights))
-  };
+async function api(path, body) {
+  const res = await fetch(API + path, {
+    method: body === undefined ? "GET" : "POST",
+    headers: { "Content-Type": "application/json", "X-Init-Data": tg.initData || "" },
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+  if (!res.ok) {
+    let message = "Ошибка сервера";
+    try { const data = await res.json(); message = data.detail || data.message || message; }
+    catch (_) { message = (await res.text()) || message; }
+    throw new Error(message);
+  }
+  return res.json();
 }
 
+function viewport() {
+  const vv = window.visualViewport;
+  const widths = [Number(tg.viewportWidth), vv?.width, innerWidth, document.documentElement.clientWidth].filter(v => v > 0 && Number.isFinite(v));
+  const heights = [Number(tg.viewportStableHeight), Number(tg.viewportHeight), vv?.height, innerHeight, document.documentElement.clientHeight].filter(v => v > 0 && Number.isFinite(v));
+  return { w: Math.min(...widths), h: Math.min(...heights) };
+}
 function resize() {
-  const viewport = getGameViewport();
-  document.documentElement.style.setProperty("--tg-viewport-height", viewport.height + "px");
-  const s = Math.min(viewport.width / W, viewport.height / H);
-  canvas.style.width = (W * s) + "px";
-  canvas.style.height = (H * s) + "px";
+  const v = viewport();
+  document.documentElement.style.setProperty("--tg-viewport-height", v.h + "px");
+  const scale = Math.min(v.w / W, v.h / H);
+  canvas.style.width = (W * scale) + "px";
+  canvas.style.height = (H * scale) + "px";
 }
-
 resize();
 window.addEventListener("resize", resize);
-window.addEventListener("orientationchange", () => setTimeout(resize, 150));
+window.addEventListener("orientationchange", () => setTimeout(resize, 120));
 window.visualViewport?.addEventListener("resize", resize);
 tg.onEvent?.("viewportChanged", resize);
 tg.onEvent?.("safeAreaChanged", resize);
 tg.onEvent?.("contentSafeAreaChanged", resize);
-// Telegram reports the final stable viewport after its expand animation.
-setTimeout(resize, 150);
-setTimeout(resize, 450);
 
-const S = {
-  state: "ready", // ready | playing | win | lose
-  cannonX: W / 2,
-  mobs: [],
-  gates: [],
-  baseHP: 120,
-  baseMaxHP: 120,
-  playerHP: 100,
-  coins: 0,
-  level: 1,
-  crowd: 15,
-  maxCrowd: 15,
-  elapsed: 0,
-  lastShot: 0,
-  lastRed: 0,
-  redRate: 1500,
-  reward: 0,
-  kills: 0,
-  user: null,
-  nextGateId: 1,
-  ratingGain: 0,
-  reason: "",
-  dragging: false,
-  runId: null,
-  runStarting: false,
-  finishPending: false,
-  finishSubmitted: false,
-  finishError: false,
-  upgradeBusy: false,
-  upgradeError: "",
-  lastT: performance.now(),
-};
-
-const API = location.origin;
-
-async function api(path, body) {
-  const res = await fetch(API + path, {
-    method: body !== undefined ? "POST" : "GET",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Init-Data": tg.initData || "",
-    },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
-  if (!res.ok) throw new Error(await res.text());
-  return res.json();
+function rounded(x, y, w, h, r) {
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, r);
 }
-
-function randType(level) {
+function panel(x, y, w, h, r = 18, fill = "rgba(8,20,37,.88)", stroke = "rgba(159,210,255,.18)") {
+  ctx.save(); rounded(x,y,w,h,r); ctx.fillStyle = fill; ctx.fill();
+  ctx.lineWidth = 2; ctx.strokeStyle = stroke; ctx.stroke(); ctx.restore();
+}
+function text(str, x, y, size, color = "#fff", weight = 700, align = "center") {
+  ctx.save(); ctx.font = weight + " " + size + "px system-ui, -apple-system, sans-serif";
+  ctx.textAlign = align; ctx.textBaseline = "middle"; ctx.fillStyle = color; ctx.fillText(String(str), x, y); ctx.restore();
+}
+function bar(x,y,w,h,p,color) {
+  ctx.save(); rounded(x,y,w,h,h/2); ctx.fillStyle = "rgba(255,255,255,.12)"; ctx.fill();
+  rounded(x,y,w*clamp(p,0,1),h,h/2); ctx.fillStyle = color; ctx.fill(); ctx.restore();
+}
+function makeGate(x,y,type) {
+  return { id:S.nextGateId++, x,y,w:190,h:72,type:type || gateType(), count:0, pulse:rand(0,6.28) };
+}
+function gateType() {
   const r = Math.random();
-
-  // В начале чаще даём положительные ворота, чтобы игрок освоил управление.
-  if (level < 3) return r < 0.75 ? "x2" : "div2";
-  if (level < 6) {
-    if (r < 0.42) return "x2";
-    if (r < 0.68) return "x3";
-    return "div2";
-  }
-  if (r < 0.38) return "x2";
-  if (r < 0.68) return "x3";
+  if (S.level < 3) return r < .78 ? "x2" : "div2";
+  if (r < .34) return "x2";
+  if (r < .63) return "x3";
   return "div2";
 }
-
-function makeGate(x, y) {
-  return {
-    id: S.nextGateId++,
-    x,
-    y,
-    w: 190,
-    h: 32,
-    type: randType(S.level),
-    divCounter: 0,
-  };
-}
-
-function makeInitialGates() {
-  const arr = [];
-  const ys = [180, 440, 700, 960];
-  for (const y of ys) {
-    const left = makeGate(W * 0.28, y);
-    const right = makeGate(W * 0.72, y);
-
-    // На каждом ряду есть хотя бы один путь к увеличению толпы.
-    const guaranteedBoost = Math.random() < 0.5 ? left : right;
-    guaranteedBoost.type = S.level < 3 || Math.random() < 0.65 ? "x2" : "x3";
-
-    arr.push(left, right);
-    if (Math.random() < 0.35) {
-      const bonus = makeGate(W * 0.50, y - 110);
-      if (S.level < 3) bonus.type = "x2";
-      arr.push(bonus);
+function makeGates() {
+  const result = [];
+  [235,505,775,1045].forEach(y => {
+    const left = makeGate(235,y), right = makeGate(485,y);
+    if (S.level < 4 || Math.random() < .72) {
+      (Math.random() < .5 ? left : right).type = S.level < 4 ? "x2" : (Math.random() < .5 ? "x2" : "x3");
     }
-  }
-  return arr;
-}
-
-function reset(level, startCount = 15) {
-  S.level = level;
-  S.gates = makeInitialGates();
-  S.mobs = [];
-  // Здоровье базы растёт плавно: уровни становятся длиннее,
-  // но не превращаются в чрезмерно затяжные марафоны.
-  S.baseHP = 120 + level * 13;
-  S.baseMaxHP = S.baseHP;
-  S.playerHP = 100 + Math.max(0, ((S.user?.cannon_hp || 1) - 1) * 20);
-  S.kills = 0;
-  // Постоянные улучшения игрока влияют на каждую новую попытку.
-  S.crowd = startCount + Math.min(24, level * 2);
-  S.maxCrowd = S.crowd;
-  S.elapsed = 0;
-  S.lastShot = 0;
-  S.lastRed = 0;
-  // Частота волн растёт постепенно и не опускается ниже 900 мс.
-  S.redRate = Math.max(1000, 1850 - level * 45);
-  S.reward = 0;
-  S.ratingGain = 0;
-  S.reason = "";
-  S.runId = null;
-  S.runStarting = false;
-  S.finishPending = false;
-  S.finishSubmitted = false;
-  S.finishError = false;
-  S.upgradeBusy = false;
-  S.upgradeError = "";
-  S.dragging = false;
-  S.state = "ready";
-}
-
-function spawnBlue(x) {
-  S.mobs.push({
-    x,
-    y: H - 85,
-    team: "blue",
-    speed: 7.5,
-    damage: 1 + Math.max(0, (S.user?.damage || 1) - 1) * 0.25,
-    passed: new Set(),
+    result.push(left,right);
   });
+  return result;
 }
-
-function spawnRed(level) {
-  // Число противников увеличивается раз в несколько уровней,
-  // а скорость ограничена, чтобы поздняя игра оставалась честной.
-  const n = Math.min(3, 1 + Math.floor(Math.max(0, level - 1) / 5));
-  const redAlive = S.mobs.reduce(
-    (count, mob) => count + (mob.team === "red" && !mob.dead ? 1 : 0),
-    0
-  );
-  const room = Math.max(0, 36 - redAlive);
-  const speed = Math.min(3.8, 2.0 + level * 0.045);
-
-  for (let i = 0; i < Math.min(n, room); i++) {
-    const roll = Math.random();
-    const kind = roll < 0.16 ? "tank" : roll < 0.38 ? "runner" : "normal";
-    S.mobs.push({
-      x: 80 + Math.random() * (W - 160),
-      y: 95,
-      team: "red",
-      kind,
-      hp: kind === "tank" ? 2 : 1,
-      speed: kind === "runner" ? Math.min(4.5, speed * 1.2) : kind === "tank" ? speed * 0.75 : speed,
-    });
+function reset(level) {
+  S.level = Math.max(1, level || 1);
+  S.mobs.length = 0; S.particles.length = 0; S.gates = makeGates();
+  S.elapsed = 0; S.lastShot = 0; S.lastWave = 0; S.kills = 0;
+  S.baseMaxHP = 145 + S.level * 18; S.baseHP = S.baseMaxHP;
+  S.cannonMaxHP = 100 + Math.max(0,((S.user?.cannon_hp || 1)-1)*20);
+  S.cannonHP = S.cannonMaxHP;
+  S.reserve = (S.user?.start_count || 10) + Math.min(20,S.level * 2);
+  S.crowd = S.reserve; S.reward = 0; S.ratingGain = 0;
+  S.runId = null; S.runStarting = false; S.finishPending = false;
+  S.finishError = ""; S.upgradeBusy = false; S.upgradeError = "";
+  S.dragging = false; S.shake = 0; S.state = "ready";
+}
+function particle(x,y,color,n=8,power=3) {
+  for (let i=0;i<n && S.particles.length<260;i++) {
+    const a = rand(0,Math.PI*2), speed = rand(.5,power);
+    S.particles.push({x,y,vx:Math.cos(a)*speed,vy:Math.sin(a)*speed,life:rand(18,38),max:38,size:rand(2,5),color});
   }
 }
-
-function win() {
-  if (S.state !== "playing") return;
-  S.state = "win";
-  S.dragging = false;
-  finish(true);
+function spawnBlue(x) {
+  S.mobs.push({x:clamp(x,42,W-42),y:H-175,prevY:H-175,team:"blue",speed:rand(6.7,8.2),hp:1,damage:1+Math.max(0,(S.user?.damage||1)-1)*.25,passed:new Set(),phase:rand(0,6)});
 }
-
-function lose(reason) {
-  if (S.state !== "playing") return;
-  S.state = "lose";
-  S.dragging = false;
-  S.reason = reason || "Поражение";
-  finish(false);
-}
-
-async function finish(winFlag) {
-  if (S.finishSubmitted || !S.runId) return;
-  S.finishSubmitted = true;
-  S.finishPending = true;
-  try {
-    const r = await api("/api/run/finish", {
-      run_id: S.runId,
-      win: winFlag,
-      kills: S.kills
-    });
-    S.user = r.user;
-    S.coins = r.user.coins;
-    S.reward = r.reward;
-    S.ratingGain = r.rating_gain || 0;
-  } catch (e) {
-    S.finishError = true;
-    console.error("Не удалось сохранить результат раунда:", e);
-  } finally {
-    S.finishPending = false;
-  }
-}
-
-function update(dt) {
-  const k = dt / 16.6667;
-  const previousGateY = new Map(S.gates.map((gate) => [gate.id, gate.y]));
-
-  // Ворота двигаются всегда
-  for (const g of S.gates) {
-    g.y += 1.35 * k;
-  }
-
-  // Переработка ушедших вниз ворот
-  let minY = H;
-  for (const g of S.gates) {
-    if (g.y < minY) minY = g.y;
-  }
-  for (const g of S.gates) {
-    if (g.y > H + 60) {
-      g.y = minY - 360 - Math.random() * 160;
-      minY = g.y;
-      g.x = [W * 0.28, W * 0.50, W * 0.72][Math.floor(Math.random() * 3)];
-      g.type = randType(S.level);
-      g.divCounter = 0;
-      g.id = S.nextGateId++;
-    }
-  }
-
-  if (S.state !== "playing") return;
-
-  S.elapsed += dt;
-
-  // Стрельба ТОЛЬКО пока палец зажат
-  const fireDelay = Math.max(70, 130 - Math.max(0, (S.user?.fire_rate || 1) - 1) * 8);
-  if (S.dragging && S.crowd > 0 && S.mobs.length < 600 && S.elapsed - S.lastShot > fireDelay) {
-    S.lastShot = S.elapsed;
-    S.crowd -= 1;
-    spawnBlue(S.cannonX);
-  }
-
-  // Спавн красных
-  if (S.elapsed - S.lastRed > S.redRate) {
-    S.lastRed = S.elapsed;
-    spawnRed(S.level);
-  }
-
-  // Новые персонажи добавляем после обхода: иначе они могут обновиться дважды за кадр.
-  const spawnedThisFrame = [];
-  const mobsAtFrameStart = S.mobs.length;
-
-  // Движение мобов и ворот
-  for (let mobIndex = 0; mobIndex < mobsAtFrameStart; mobIndex++) {
-    const m = S.mobs[mobIndex];
-    if (m.dead) continue;
-
-    if (m.team === "blue") {
-      const prevY = m.y;
-      m.y -= m.speed * k;
-
-      // Пересечение ворот
-      for (const g of S.gates) {
-        if (m.passed.has(g.id)) continue;
-        if (
-          prevY > previousGateY.get(g.id) &&
-          m.y <= g.y &&
-          Math.abs(m.x - g.x) <= g.w / 2 + 12
-        ) {
-          m.passed.add(g.id);
-          if (g.type === "x2") {
-            spawnedThisFrame.push({
-              ...m,
-              x: Math.max(20, Math.min(W - 20, m.x + 18)),
-              passed: new Set(m.passed),
-            });
-          } else if (g.type === "x3") {
-            spawnedThisFrame.push({
-              ...m,
-              x: Math.max(20, Math.min(W - 20, m.x - 18)),
-              passed: new Set(m.passed),
-            });
-            spawnedThisFrame.push({
-              ...m,
-              x: Math.max(20, Math.min(W - 20, m.x + 18)),
-              passed: new Set(m.passed),
-            });
-          } else if (g.type === "div2") {
-            // Реальное деление пополам: каждый второй исчезает
-            // У каждого шлюза собственный счётчик: соседние ÷2
-            // не должны влиять друг на друга.
-            g.divCounter += 1;
-            if (g.divCounter % 2 === 0) {
-              m.dead = true;
-            }
-          }
-        }
-      }
-
-      // Дошёл до базы
-      if (m.y < 95) {
-        m.dead = true;
-        S.baseHP -= 2 * (m.damage || 1);
-        if (S.baseHP <= 0) return win();
-      }
-    } else {
-      m.y += m.speed * k;
-      if (m.y > H - 65) {
-        m.dead = true;
-        S.playerHP -= 15;
-        if (S.playerHP <= 0) return lose("Пушка уничтожена!");
-      }
-    }
-  }
-
-  // Применяем размножение после обновления исходной толпы.
-  if (spawnedThisFrame.length) {
-    const room = Math.max(0, 600 - S.mobs.length);
-    S.mobs.push(...spawnedThisFrame.slice(0, room));
-  }
-
-  // Столкновения через пространственную сетку: вместо полного O(n²)-перебора
-  // проверяем только соседние ячейки вокруг каждого персонажа.
-  const collisionCellSize = 26;
-  const collisionGrid = new Map();
-
-  for (const a of S.mobs) {
-    if (a.dead) continue;
-
-    const cellX = Math.floor(a.x / collisionCellSize);
-    const cellY = Math.floor(a.y / collisionCellSize);
-    let collided = false;
-
-    for (let ox = -1; ox <= 1 && !collided; ox++) {
-      for (let oy = -1; oy <= 1 && !collided; oy++) {
-        const bucket = collisionGrid.get(`${cellX + ox},${cellY + oy}`);
-        if (!bucket) continue;
-
-        for (const b of bucket) {
-          if (b.dead || a.team === b.team) continue;
-          const dx = a.x - b.x;
-          const dy = a.y - b.y;
-          if (dx * dx + dy * dy < 26 * 26) {
-            const blueUnit = a.team === "blue" ? a : b;
-            const redUnit = a.team === "red" ? a : b;
-            blueUnit.dead = true;
-            redUnit.hp = (redUnit.hp || 1) - (blueUnit.damage || 1);
-            if (redUnit.hp <= 0) {
-              redUnit.dead = true;
-              S.kills += 1;
-            }
-            collided = true;
-            break;
-          }
-        }
-      }
-    }
-
-    if (!a.dead) {
-      const key = `${cellX},${cellY}`;
-      if (!collisionGrid.has(key)) collisionGrid.set(key, []);
-      collisionGrid.get(key).push(a);
-    }
-  }
-
-  S.mobs = S.mobs.filter((m) => !m.dead);
-
-  // Если запас кончился и в воздухе нет синих — проигрыш
-  const blueInAir = S.mobs.some((m) => m.team === "blue");
-  if (S.crowd <= 0 && !blueInAir && S.state === "playing") {
-    return lose("Толпа закончилась!");
-  }
-}
-
-function drawRounded(x, y, w, h, r) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + w - r, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-  ctx.lineTo(x + w, y + h - r);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  ctx.lineTo(x + r, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
-  ctx.closePath();
-}
-
-function upgradeCost(choice) {
-  const u = S.user || {};
-  const levels = {
-    crowd: Math.max(1, Math.floor(((u.start_count || 10) - 10) / 3) + 1),
-    speed: Math.max(1, u.fire_rate || 1),
-    cannon: Math.max(1, u.cannon_hp || 1),
-    damage: Math.max(1, u.damage || 1),
-  };
-  const base = { crowd: 10, speed: 15, cannon: 12, damage: 18 };
-  return base[choice] * levels[choice];
-}
-
-function draw() {
-  const bg = ctx.createLinearGradient(0, 0, 0, H);
-  bg.addColorStop(0, "#10213a");
-  bg.addColorStop(0.55, "#0b172b");
-  bg.addColorStop(1, "#07101e");
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, W, H);
-
-  const halo = ctx.createRadialGradient(W / 2, H * 0.48, 30, W / 2, H * 0.48, 650);
-  halo.addColorStop(0, "rgba(42,122,190,0.18)");
-  halo.addColorStop(1, "rgba(4,12,24,0)");
-  ctx.fillStyle = halo;
-  ctx.fillRect(0, 0, W, H);
-
-  ctx.save();
-  ctx.strokeStyle = "rgba(143,196,242,0.055)";
-  ctx.lineWidth = 1;
-  for (let x = 30; x < W; x += 60) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
-  for (let y = 160; y < H; y += 60) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
-  ctx.restore();
-
-  // База.
-  const base = ctx.createLinearGradient(0, 8, 0, 88);
-  base.addColorStop(0, "#ff7885"); base.addColorStop(1, "#a92849");
-  ctx.save(); ctx.shadowColor = "rgba(255,67,103,0.4)"; ctx.shadowBlur = 22;
-  ctx.fillStyle = base; drawRounded(W/2 - 150, 12, 300, 66, 20); ctx.fill();
-  ctx.shadowBlur = 0; ctx.fillStyle = "#fff"; ctx.font = "900 25px system-ui"; ctx.textAlign = "center";
-  ctx.fillText("БАЗА", W/2, 54); ctx.restore();
-
-  // Ворота.
-  for (const g of S.gates) {
-    const div = g.type === "div2";
-    const color = div ? "#ff5d78" : "#38caff";
-    const x = g.x - g.w/2, y = g.y - g.h/2;
-    ctx.save(); ctx.shadowColor = color; ctx.shadowBlur = 16;
-    ctx.fillStyle = div ? "rgba(105,27,52,0.88)" : "rgba(13,75,119,0.88)";
-    drawRounded(x, y, g.w, g.h, 14); ctx.fill();
-    ctx.shadowBlur = 0; ctx.strokeStyle = color; ctx.lineWidth = 4;
-    drawRounded(x, y, g.w, g.h, 14); ctx.stroke();
-    ctx.fillStyle = "rgba(255,255,255,0.14)"; drawRounded(x+8, y+5, g.w-16, 4, 2); ctx.fill();
-    ctx.fillStyle = "#fff"; ctx.font = "900 25px system-ui"; ctx.textAlign = "center";
-    ctx.shadowColor = color; ctx.shadowBlur = 9;
-    ctx.fillText(g.type === "div2" ? "÷ 2" : g.type === "x2" ? "× 2" : "× 3", g.x, g.y+9);
-    ctx.restore();
-  }
-
-  // Толпа и противники.
-  for (const m of S.mobs) {
-    const blue = m.team === "blue";
-    const color = blue ? "#43caff" : m.kind === "tank" ? "#ffad54" : m.kind === "runner" ? "#ff4f9a" : "#ff5d72";
-    ctx.save(); ctx.shadowColor = color; ctx.shadowBlur = 11;
-    const grad = ctx.createRadialGradient(m.x-4, m.y-5, 1, m.x, m.y, 14);
-    grad.addColorStop(0, "#fff"); grad.addColorStop(0.3, blue ? "#a5edff" : "#ffd0d8"); grad.addColorStop(1, color);
-    ctx.fillStyle = grad; ctx.beginPath(); ctx.arc(m.x, m.y, m.kind === "tank" ? 14 : 12, 0, Math.PI*2); ctx.fill();
-    ctx.shadowBlur = 0; ctx.strokeStyle = "rgba(255,255,255,0.7)"; ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.arc(m.x, m.y, m.kind === "tank" ? 14 : 12, 0, Math.PI*2); ctx.stroke();
-    if (!blue && m.kind === "tank" && m.hp > 1) {
-      ctx.fillStyle = "#fff"; ctx.font = "bold 12px system-ui"; ctx.textAlign = "center"; ctx.fillText(String(m.hp), m.x, m.y+4);
-    }
-    ctx.restore();
-  }
-
-  // Пушка.
-  const cannon = ctx.createLinearGradient(0, H-115, 0, H-12);
-  cannon.addColorStop(0, "#e5f7ff"); cannon.addColorStop(0.3, "#73a9c8"); cannon.addColorStop(1, "#263e5a");
-  ctx.save(); ctx.shadowColor = "rgba(45,190,255,0.35)"; ctx.shadowBlur = 22;
-  ctx.fillStyle = "rgba(45,190,255,0.12)"; ctx.beginPath(); ctx.ellipse(S.cannonX,H-20,78,18,0,0,Math.PI*2); ctx.fill();
-  ctx.fillStyle = cannon; drawRounded(S.cannonX-43,H-83,86,69,18); ctx.fill();
-  ctx.fillStyle = "#d9f6ff"; drawRounded(S.cannonX-17,H-112,34,48,11); ctx.fill();
-  ctx.shadowBlur = 0; ctx.fillStyle = "#10243b"; drawRounded(S.cannonX-27,H-41,54,24,9); ctx.fill();
-  ctx.fillStyle = "#fff"; ctx.font = "900 20px system-ui"; ctx.textAlign = "center"; ctx.fillText(String(S.crowd),S.cannonX,H-23);
-  ctx.restore();
-
-  // Индикаторы здоровья.
-  function bar(x, y, w, label, value, ratio, color) {
-    ctx.save(); ctx.fillStyle = "rgba(5,14,28,0.84)"; drawRounded(x,y,w,68,16); ctx.fill();
-    ctx.strokeStyle = "rgba(175,218,255,0.16)"; ctx.lineWidth = 2; drawRounded(x,y,w,68,16); ctx.stroke();
-    ctx.textAlign = "left"; ctx.fillStyle = "rgba(225,240,255,0.72)"; ctx.font = "700 15px system-ui"; ctx.fillText(label,x+14,y+23);
-    ctx.fillStyle = "#fff"; ctx.font = "900 21px system-ui"; ctx.fillText(value,x+14,y+49);
-    ctx.fillStyle = "rgba(255,255,255,0.13)"; drawRounded(x+14,y+56,w-28,6,3); ctx.fill();
-    ctx.fillStyle = color; drawRounded(x+14,y+56,(w-28)*Math.max(0,Math.min(1,ratio)),6,3); ctx.fill(); ctx.restore();
-  }
-  bar(18,96,210,"ЗДОРОВЬЕ БАЗЫ",Math.max(0,Math.ceil(S.baseHP))+" / "+S.baseMaxHP,S.baseHP/S.baseMaxHP,"#ff6378");
-  bar(W-228,96,210,"ЗАЩИТА ПУШКИ",Math.max(0,Math.ceil(S.playerHP))+" / "+(100+Math.max(0,((S.user?.cannon_hp||1)-1)*20)),S.playerHP/(100+Math.max(0,((S.user?.cannon_hp||1)-1)*20)),"#42caff");
-
-  ctx.fillStyle = "rgba(5,13,27,0.86)"; drawRounded(W/2-110,94,220,48,16); ctx.fill();
-  ctx.strokeStyle = "rgba(163,210,255,0.2)"; drawRounded(W/2-145,94,290,48,16); ctx.stroke();
-  ctx.fillStyle = "#f0f8ff"; ctx.font = "800 14px system-ui"; ctx.textAlign = "center";
-  ctx.fillText("УР. "+S.level+"   •   "+S.coins+" ◈   •   "+(S.user?.rating||0)+" RP",W/2,124);
-
-  if (S.state === "ready") {
-    ctx.fillStyle = "rgba(2,7,17,0.76)"; ctx.fillRect(0,0,W,H);
-    const card = ctx.createLinearGradient(0,H/2-155,0,H/2+155);
-    card.addColorStop(0,"rgba(29,67,105,0.98)"); card.addColorStop(1,"rgba(9,24,45,0.99)");
-    ctx.fillStyle = card; drawRounded(44,H/2-155,W-88,310,30); ctx.fill();
-    ctx.strokeStyle = "rgba(105,211,255,0.55)"; ctx.lineWidth = 2; drawRounded(44,H/2-155,W-88,310,30); ctx.stroke();
-    ctx.fillStyle = "#fff"; ctx.font = "900 48px system-ui"; ctx.fillText("CROWD GATES",W/2,H/2-70);
-    ctx.fillStyle = "#9ce8ff"; ctx.font = "800 24px system-ui"; ctx.fillText("СОБЕРИ СВОЮ АРМИЮ",W/2,H/2-18);
-    ctx.fillStyle = S.reason ? "#ffb2bd" : "#dceaf8";
-    ctx.font = "19px system-ui";
-    ctx.fillText(S.reason || "Зажми экран и веди пушкой в стороны",W/2,H/2+35);
-    ctx.fillStyle = "#087eae"; drawRounded(125,H/2+76,W-250,60,18); ctx.fill();
-    ctx.fillStyle = "#fff"; ctx.font = "900 22px system-ui"; ctx.fillText("КОСНИСЬ, ЧТОБЫ НАЧАТЬ",W/2,H/2+115);
-  }
-
-  if (S.state === "win" || S.state === "lose") {
-    ctx.fillStyle = "rgba(2,7,17,0.84)"; ctx.fillRect(0,0,W,H);
-    const won = S.state === "win";
-    ctx.fillStyle = won ? "rgba(13,72,83,0.99)" : "rgba(82,25,46,0.99)";
-    drawRounded(34,H/2-235,W-68,470,28); ctx.fill();
-    ctx.strokeStyle = won ? "rgba(88,240,206,0.72)" : "rgba(255,111,135,0.72)";
-    ctx.lineWidth = 2; drawRounded(34,H/2-235,W-68,470,28); ctx.stroke();
-    ctx.fillStyle = "#fff"; ctx.font = "900 43px system-ui"; ctx.fillText(won ? "ПОБЕДА!" : "ПОРАЖЕНИЕ",W/2,H/2-177);
-    ctx.fillStyle = "#a9f5df"; ctx.font = "800 23px system-ui"; ctx.fillText("+"+S.reward+" МОНЕТ   •   +"+S.ratingGain+" РЕЙТИНГ",W/2,H/2-135);
-    ctx.fillStyle = "#fff"; ctx.font = "800 22px system-ui"; ctx.fillText("ВЫБЕРИ УЛУЧШЕНИЕ",W/2,H/2-86);
-    const cards = [
-      ["БОЛЬШЕ БОЙЦОВ","+3 бойца • "+upgradeCost("crowd")+" ◈",70,H/2-60],
-      ["БЫСТРЕЕ ОГОНЬ","−8 мс • "+upgradeCost("speed")+" ◈",370,H/2-60],
-      ["КРЕПЧЕ ПУШКА","+20 HP • "+upgradeCost("cannon")+" ◈",70,H/2+28],
-      ["СИЛЬНЕЕ БОЙЦЫ","+25% урона • "+upgradeCost("damage")+" ◈",370,H/2+28]
-    ];
-    for (const [title,desc,x,y] of cards) {
-      ctx.fillStyle = "rgba(255,255,255,0.12)"; drawRounded(x,y,280,72,14); ctx.fill();
-      ctx.strokeStyle = "rgba(190,230,255,0.34)"; drawRounded(x,y,280,72,14); ctx.stroke();
-      ctx.fillStyle = "#fff"; ctx.font = "800 17px system-ui"; ctx.fillText(title,x+140,y+27);
-      ctx.fillStyle = "#bdd9e9"; ctx.font = "14px system-ui"; ctx.fillText(desc,x+140,y+51);
-    }
-    ctx.fillStyle = S.finishError ? "#ffb2bd" : "#e2eff8";
-    ctx.font = "17px system-ui";
-    const resultHint = S.finishPending ? "СОХРАНЯЕМ РЕЗУЛЬТАТ..." :
-      S.finishError ? "Результат не сохранён. Коснись для повтора." :
-      S.upgradeBusy ? "ПОКУПАЕМ УЛУЧШЕНИЕ..." :
-      S.upgradeError ? S.upgradeError : "Коснись улучшения • вне карточек — дальше";
-    ctx.fillText(resultHint,W/2,H/2+144);
+function spawnRed() {
+  const alive = S.mobs.filter(m=>m.team==="red").length;
+  const count = Math.min(4,1+Math.floor((S.level-1)/5));
+  const speed = Math.min(4.2,2.1+S.level*.055);
+  for(let i=0;i<count && alive+i<34 && S.mobs.length<560;i++){
+    const r=Math.random(), kind=r<.17?"tank":r<.4?"runner":"soldier";
+    S.mobs.push({x:rand(70,W-70),y:150,prevY:150,team:"red",kind,hp:kind==="tank"?3:1,speed:kind==="runner"?speed*1.35:kind==="tank"?speed*.72:speed,phase:rand(0,6)});
   }
 }
 async function startRun() {
-  if (S.runStarting || S.state !== "ready") return;
-  S.runStarting = true;
+  if(S.runStarting || S.state!=="ready") return;
+  S.runStarting=true;
   try {
-    const r = await api("/api/run/start", {});
-    S.runId = r.run_id;
-    S.level = r.level || S.level;
-    S.state = "playing";
-  } catch (e) {
-    console.error("Не удалось начать игровой раунд:", e);
-    S.dragging = false;
-    S.reason = "Не удалось подключиться к серверу. Проверь Telegram и попробуй снова.";
-  } finally {
-    S.runStarting = false;
-  }
+    const r=await api("/api/run/start",{});
+    S.runId=r.run_id; S.level=r.level||S.level; S.state="playing";
+  } catch(e) {
+    S.state="ready"; S.toast="Не удалось начать раунд"; S.toastUntil=performance.now()+2400;
+    S.dragging=false; console.error(e);
+  } finally { S.runStarting=false; }
 }
-
-function loop(t) {
-  const dt = Math.min(50, t - S.lastT);
-  S.lastT = t;
-  update(dt);
-  draw();
-  requestAnimationFrame(loop);
-}
-
-function setCannon(e) {
-  const rect = canvas.getBoundingClientRect();
-  const x = ((e.clientX - rect.left) / rect.width) * W;
-  S.cannonX = Math.max(60, Math.min(W - 60, x));
-}
-
-canvas.addEventListener(
-  "pointerdown",
-  async (e) => {
-    canvas.setPointerCapture?.(e.pointerId);
-    setCannon(e);
-
-    if (S.state === "win" || S.state === "lose") {
-      if (S.finishPending || S.upgradeBusy) {
-        e.preventDefault();
-        return;
-      }
-      if (S.finishError) {
-        S.finishSubmitted = false;
-        S.finishError = false;
-        finish(S.state === "win");
-        e.preventDefault();
-        return;
-      }
-
-      const rect = canvas.getBoundingClientRect();
-      const x = ((e.clientX - rect.left) / rect.width) * W;
-      const y = ((e.clientY - rect.top) / rect.height) * H;
-      const choices = [
-        { key: "crowd", x: 70, y: H/2 - 60 },
-        { key: "speed", x: 370, y: H/2 - 60 },
-        { key: "cannon", x: 70, y: H/2 + 28 },
-        { key: "damage", x: 370, y: H/2 + 28 }
-      ];
-      const chosen = choices.find(c => x >= c.x && x <= c.x + 280 && y >= c.y && y <= c.y + 72);
-      const nextLevel = S.state === "win" ? S.level + 1 : S.level;
-
-      if (chosen) {
-        S.upgradeBusy = true;
-        S.upgradeError = "";
-        try {
-          const r = await api("/api/upgrade", { choice: chosen.key });
-          S.user = r.user;
-          S.coins = r.user.coins;
-          reset(nextLevel, S.user.start_count || 10);
-        } catch (err) {
-          console.warn("Upgrade:", err);
-          S.upgradeError = String(err.message || err).includes("not enough coins")
-            ? "Не хватает монет для этого улучшения"
-            : "Не удалось купить улучшение. Попробуй ещё раз.";
-        } finally {
-          S.upgradeBusy = false;
-        }
-      } else {
-        reset(nextLevel, S.user?.start_count || 10);
-      }
-      e.preventDefault();
-      return;
-    }
-
-    if (S.state === "ready") {
-      if (S.runStarting) {
-        e.preventDefault();
-        return;
-      }
-      S.dragging = true;
-      startRun();
-    } else if (S.state === "playing") {
-      S.dragging = true;
-    }
-    e.preventDefault();
-  },
-  { passive: false }
-);
-
-canvas.addEventListener(
-  "pointermove",
-  (e) => {
-    if (!S.dragging) return;
-    setCannon(e);
-    e.preventDefault();
-  },
-  { passive: false }
-);
-
-canvas.addEventListener("pointerup", () => {
-  S.dragging = false;
-});
-canvas.addEventListener("pointercancel", () => {
-  S.dragging = false;
-});
-
-(async () => {
+async function finish(win) {
+  if(S.finishPending || !S.runId) return;
+  S.finishPending=true; S.finishError="";
   try {
-    const r = await api("/api/auth", {});
-    S.user = r.user;
-    S.coins = r.user.coins;
-    reset(r.user.level, r.user.start_count || 15);
-  } catch (e) {
+    const r=await api("/api/run/finish",{run_id:S.runId,win,kills:S.kills});
+    S.user=r.user; S.coins=r.user.coins; S.rating=r.user.rating||0;
+    S.reward=r.reward||0; S.ratingGain=r.rating_gain||0;
+  } catch(e) {
+    S.finishError="Не удалось сохранить результат. Нажми, чтобы повторить.";
     console.error(e);
-    reset(1, 15);
+  } finally { S.finishPending=false; }
+}
+function endRun(win,reason="") {
+  if(S.state!=="playing") return;
+  S.state=win?"win":"lose"; S.dragging=false; S.reason=reason;
+  finish(win);
+}
+function update(dt) {
+  const k=dt/16.667, now=S.elapsed;
+  S.elapsed += S.state==="playing" ? dt : 0;
+  for(const g of S.gates) { g.prevY=g.y; g.y+=1.05*k; g.pulse+=.045*k; }
+  let top=H;
+  for(const g of S.gates) top=Math.min(top,g.y);
+  for(const g of S.gates) if(g.y>H+100) {
+    g.y=top-340-rand(0,70); top=g.y; g.x=Math.random()<.5?235:485;
+    g.type=gateType(); g.count=0; g.id=S.nextGateId++;
+  }
+  for(const p of S.particles) { p.x+=p.vx*k; p.y+=p.vy*k; p.life-=k; p.vx*=.985; p.vy*=.985; }
+  S.particles=S.particles.filter(p=>p.life>0);
+  if(S.state!=="playing") return;
+
+  const fireDelay=Math.max(68,145-Math.max(0,(S.user?.fire_rate||1)-1)*9);
+  if(S.dragging && S.reserve>0 && S.mobs.length<560 && now-S.lastShot>=fireDelay) {
+    S.lastShot=now; S.reserve--; S.crowd=S.reserve; spawnBlue(S.cannonX);
+  }
+  const waveDelay=Math.max(920,1850-S.level*48);
+  if(now-S.lastWave>=waveDelay){S.lastWave=now;spawnRed();}
+
+  const born=[];
+  const initial=S.mobs.length;
+  for(let i=0;i<initial;i++){
+    const m=S.mobs[i]; if(m.dead) continue;
+    m.prevY=m.y;
+    if(m.team==="blue"){
+      m.y-=m.speed*k;
+      for(const g of S.gates){
+        if(m.passed.has(g.id)) continue;
+        const before=m.prevY-g.prevY, after=m.y-g.y;
+        if(before>0 && after<=0 && Math.abs(m.x-g.x)<g.w/2+12){
+          m.passed.add(g.id); particle(m.x,g.y,g.type==="div2"?"#ff6882":"#54dcff",6,2.4);
+          if(g.type==="x2") born.push({...m,x:clamp(m.x+rand(-14,14),28,W-28),passed:new Set(m.passed)});
+          else if(g.type==="x3"){
+            born.push({...m,x:clamp(m.x-19,28,W-28),passed:new Set(m.passed)});
+            born.push({...m,x:clamp(m.x+19,28,W-28),passed:new Set(m.passed)});
+          } else { g.count++; if(g.count%2===0) m.dead=true; }
+        }
+      }
+      if(m.y<145){m.dead=true;S.baseHP-=2*(m.damage||1);particle(m.x,150,"#4ee5c1",5,2);if(S.baseHP<=0){endRun(true);return;}}
+    } else {
+      m.y+=m.speed*k;
+      if(m.y>H-168){m.dead=true;S.cannonHP-=m.kind==="tank"?24:15;S.shake=8;particle(m.x,H-165,"#ff5876",12,4);if(S.cannonHP<=0){endRun(false,"Оборона прорвана");return;}}
+    }
+    m.phase+=.09*k;
+  }
+  if(born.length) S.mobs.push(...born.slice(0,Math.max(0,580-S.mobs.length)));
+
+  const cell=34, grid=new Map();
+  for(const a of S.mobs){
+    if(a.dead) continue;
+    const cx=Math.floor(a.x/cell), cy=Math.floor(a.y/cell);
+    let hit=false;
+    for(let ox=-1;ox<=1&&!hit;ox++) for(let oy=-1;oy<=1&&!hit;oy++){
+      const bucket=grid.get((cx+ox)+":"+(cy+oy)); if(!bucket) continue;
+      for(const b of bucket){
+        if(b.dead||a.team===b.team) continue;
+        const dx=a.x-b.x,dy=a.y-b.y;
+        if(dx*dx+dy*dy<30*30){
+          const blue=a.team==="blue"?a:b, red=a.team==="red"?a:b;
+          blue.dead=true; red.hp-=(blue.damage||1);
+          particle((a.x+b.x)/2,(a.y+b.y)/2,"#ffd27a",3,1.8);
+          if(red.hp<=0){red.dead=true;S.kills++;particle(red.x,red.y,"#ff7187",7,2.8);}
+          hit=true;break;
+        }
+      }
+    }
+    if(!a.dead){const key=cx+":"+cy;if(!grid.has(key))grid.set(key,[]);grid.get(key).push(a);}
+  }
+  S.mobs=S.mobs.filter(m=>!m.dead);
+  if(S.reserve<=0 && !S.mobs.some(m=>m.team==="blue")) endRun(false,"Бойцы закончились");
+}
+function drawBackground(t) {
+  const bg=ctx.createLinearGradient(0,0,0,H);
+  bg.addColorStop(0,"#102d43");bg.addColorStop(.48,"#0a1e30");bg.addColorStop(1,"#071522");
+  ctx.fillStyle=bg;ctx.fillRect(0,0,W,H);
+  const glow=ctx.createRadialGradient(360,580,20,360,580,620);
+  glow.addColorStop(0,"rgba(38,150,178,.18)");glow.addColorStop(1,"rgba(3,14,24,0)");
+  ctx.fillStyle=glow;ctx.fillRect(0,0,W,H);
+  ctx.save();
+  for(let i=0;i<24;i++){
+    const y=((i*83+(t*.025)%83)+130)%1120+100;
+    ctx.strokeStyle="rgba(125,190,205,.07)";ctx.lineWidth=2;
+    ctx.beginPath();ctx.moveTo(32,y);ctx.lineTo(688,y);ctx.stroke();
+  }
+  ctx.setLineDash([12,20]);ctx.strokeStyle="rgba(109,196,211,.13)";ctx.lineWidth=3;
+  ctx.beginPath();ctx.moveTo(360,165);ctx.lineTo(360,1110);ctx.stroke();ctx.setLineDash([]);
+  for(let x=45;x<720;x+=42){ctx.fillStyle="rgba(118,178,190,.07)";ctx.fillRect(x,160,2,950);}
+  ctx.restore();
+  // Side rails and illuminated lane edges.
+  const rail=ctx.createLinearGradient(0,0,720,0);
+  rail.addColorStop(0,"rgba(41,210,222,.0)");rail.addColorStop(.08,"rgba(41,210,222,.34)");
+  rail.addColorStop(.92,"rgba(41,210,222,.34)");rail.addColorStop(1,"rgba(41,210,222,0)");
+  ctx.fillStyle=rail;ctx.fillRect(0,150,720,970);
+  ctx.fillStyle="#102e40";ctx.fillRect(0,150,18,970);ctx.fillRect(702,150,18,970);
+}
+function drawFortress(t) {
+  ctx.save();
+  ctx.shadowColor="rgba(255,83,115,.35)";ctx.shadowBlur=28;
+  const g=ctx.createLinearGradient(0,32,0,160);
+  g.addColorStop(0,"#ff8b89");g.addColorStop(1,"#9d3454");
+  rounded(190,34,340,112,26);ctx.fillStyle=g;ctx.fill();
+  ctx.shadowBlur=0;ctx.fillStyle="rgba(255,255,255,.12)";
+  for(let x=220;x<510;x+=58){rounded(x,18,34,32,8);ctx.fill();}
+  text("КРЕПОСТЬ",360,82,27,"#fff",900);
+  text("ЦЕЛЬ АТАКИ",360,119,13,"#ffd9df",800);
+  bar(220,154,280,9,S.baseHP/S.baseMaxHP,"#52e3bd");
+  ctx.restore();
+}
+function drawGate(g,t) {
+  const good=g.type!=="div2", color=good?"#51e1ff":"#ff7188";
+  ctx.save();
+  ctx.translate(g.x,g.y);
+  ctx.shadowColor=color;ctx.shadowBlur=22+Math.sin(g.pulse)*4;
+  const grad=ctx.createLinearGradient(0,-38,0,38);
+  grad.addColorStop(0,good?"#175b77":"#702b47");
+  grad.addColorStop(1,good?"#10354f":"#3f1e36");
+  rounded(-g.w/2,-36,g.w,72,17);ctx.fillStyle=grad;ctx.fill();
+  ctx.shadowBlur=0;ctx.lineWidth=3;ctx.strokeStyle=color;ctx.stroke();
+  rounded(-g.w/2+10,-25,g.w-20,7,4);ctx.fillStyle="rgba(255,255,255,.16)";ctx.fill();
+  text(g.type==="x2"?"× 2":g.type==="x3"?"× 3":"÷ 2",0,-1,35,"#fff",900);
+  text(g.type==="div2"?"РИСК":"УСИЛЕНИЕ",0,23,11,good?"#baf4ff":"#ffd0da",800);
+  ctx.restore();
+}
+function drawUnit(m,t) {
+  const blue=m.team==="blue", color=blue?"#48d9ff":m.kind==="tank"?"#ffb35d":m.kind==="runner"?"#ff6a9c":"#ff6679";
+  const bob=Math.sin(m.phase)*3;
+  ctx.save();ctx.translate(m.x,m.y+bob);
+  ctx.shadowColor=color;ctx.shadowBlur=14;
+  ctx.fillStyle=blue?"rgba(51,195,255,.18)":"rgba(255,80,113,.18)";
+  ctx.beginPath();ctx.ellipse(0,13,16,8,0,0,Math.PI*2);ctx.fill();
+  const body=ctx.createLinearGradient(-10,-13,10,14);
+  body.addColorStop(0,"#fff");body.addColorStop(.28,blue?"#a8f3ff":"#ffd0d0");body.addColorStop(1,color);
+  ctx.fillStyle=body;ctx.beginPath();ctx.arc(0,0,m.kind==="tank"?15:12,0,Math.PI*2);ctx.fill();
+  ctx.shadowBlur=0;ctx.lineWidth=2;ctx.strokeStyle="rgba(255,255,255,.75)";ctx.stroke();
+  ctx.fillStyle="#142a3a";ctx.beginPath();ctx.arc(-4,-2,2,0,Math.PI*2);ctx.arc(4,-2,2,0,Math.PI*2);ctx.fill();
+  if(!blue&&m.hp>1){rounded(-12,-23,24,5,3);ctx.fillStyle="rgba(0,0,0,.4)";ctx.fill();rounded(-12,-23,24*(m.hp/3),5,3);ctx.fillStyle="#ffe19b";ctx.fill();}
+  ctx.restore();
+}
+function drawCannon(t) {
+  const x=S.cannonX,y=H-140;
+  ctx.save();ctx.translate(x,y);
+  ctx.shadowColor="rgba(63,215,255,.5)";ctx.shadowBlur=28;
+  ctx.fillStyle="rgba(39,180,225,.16)";ctx.beginPath();ctx.ellipse(0,42,86,24,0,0,Math.PI*2);ctx.fill();
+  const metal=ctx.createLinearGradient(-48,-20,48,70);
+  metal.addColorStop(0,"#effaff");metal.addColorStop(.35,"#6b9db7");metal.addColorStop(1,"#203f58");
+  rounded(-54,-24,108,88,23);ctx.fillStyle=metal;ctx.fill();
+  rounded(-20,-72,40,67,13);ctx.fillStyle="#c9f4ff";ctx.fill();
+  ctx.shadowBlur=0;rounded(-35,26,70,25,10);ctx.fillStyle="#15364b";ctx.fill();
+  ctx.fillStyle="#fff";ctx.font="900 22px system-ui";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(String(S.reserve),0,39);
+  ctx.restore();
+}
+function drawHud() {
+  panel(20,178,178,76,18);text("КРЕПОСТЬ",109,199,13,"#b8d7e5",800);text(Math.ceil(S.baseHP)+" / "+S.baseMaxHP,109,225,22,"#fff",900);bar(36,240,146,5,S.baseHP/S.baseMaxHP,"#4be0bc");
+  panel(522,178,178,76,18);text("ОРУДИЕ",611,199,13,"#b8d7e5",800);text(Math.ceil(S.cannonHP)+" / "+S.cannonMaxHP,611,225,22,"#fff",900);bar(538,240,146,5,S.cannonHP/S.cannonMaxHP,"#4bd9ff");
+  panel(220,174,280,50,16,"rgba(7,19,34,.9)","rgba(123,209,235,.25)");
+  text("ЭТАП "+S.level,360,199,17,"#fff",900);
+  panel(24,270,672,56,16,"rgba(7,19,34,.72)","rgba(123,209,235,.13)");
+  text("◈ "+S.coins,112,298,19,"#ffd783",900);
+  text("РЕЙТИНГ  "+S.rating,360,298,16,"#bfeeff",800);
+  text("УБИЙСТВА  "+S.kills,600,298,16,"#ff9aaa",800);
+}
+function drawOverlay() {
+  if(S.state==="ready"||S.state==="loading"){
+    ctx.fillStyle="rgba(2,9,17,.67)";ctx.fillRect(0,0,W,H);
+    panel(42,430,636,390,30,"rgba(8,28,47,.97)","rgba(85,221,244,.55)");
+    text("CROWD",360,500,28,"#75eaff",900);
+    text("GATES",360,554,66,"#fff",950);
+    text("СОБЕРИ АРМИЮ. ПРОРВИСЬ К КРЕПОСТИ.",360,616,17,"#c6e8f1",800);
+    panel(92,670,536,84,20,"#087e9d","#4fe6ff");
+    text(S.state==="loading"?"ПОДКЛЮЧАЕМСЯ...":S.runStarting?"ЗАПУСК РАУНДА...":"ЗАЖМИ И ВЕДИ ПАЛЬЦЕМ",360,712,21,"#fff",900);
+    text("Удерживай экран, чтобы выпускать бойцов",360,780,16,"#b5d3df",600);
+  }
+  if(S.state==="win"||S.state==="lose"){
+    ctx.fillStyle="rgba(2,8,16,.78)";ctx.fillRect(0,0,W,H);
+    const win=S.state==="win";
+    panel(34,340,652,600,30,win?"rgba(9,53,57,.98)":"rgba(61,23,42,.98)",win?"rgba(93,245,206,.7)":"rgba(255,113,143,.7)");
+    text(win?"ПОБЕДА!":"ПОРАЖЕНИЕ",360,405,43,"#fff",950);
+    text(win?"КРЕПОСТЬ ПАЛА":"ОБОРОНА НЕ УДЕРЖАЛАСЬ",360,457,17,win?"#a8f5de":"#ffc0cd",800);
+    text("+"+S.reward+" МОНЕТ     +"+S.ratingGain+" RP",360,512,22,"#ffe09b",900);
+    text("ВЫБЕРИ ОДНО УЛУЧШЕНИЕ",360,572,19,"#fff",900);
+    const cards=[
+      {key:"crowd",x:62,y:612,title:"БОЛЬШЕ БОЙЦОВ",desc:"+3 к стартовой толпе",cost:upgradeCost("crowd")},
+      {key:"speed",x:370,y:612,title:"СКОРОСТЬ ОГНЯ",desc:"быстрее выпуск бойцов",cost:upgradeCost("speed")},
+      {key:"cannon",x:62,y:724,title:"БРОНЯ ОРУДИЯ",desc:"+20 к прочности",cost:upgradeCost("cannon")},
+      {key:"damage",x:370,y:724,title:"СИЛА АРМИИ",desc:"+25% урона",cost:upgradeCost("damage")}
+    ];
+    for(const c of cards){
+      panel(c.x,c.y,288,94,17,"rgba(255,255,255,.09)","rgba(200,232,245,.25)");
+      text(c.title,c.x+144,c.y+27,15,"#fff",900);
+      text(c.desc,c.x+144,c.y+52,13,"#c0d9e5",600);
+      text(c.cost+" ◈",c.x+144,c.y+76,14,"#ffdc8c",800);
+    }
+    const hint=S.finishPending?"СОХРАНЯЕМ РЕЗУЛЬТАТ...":S.finishError||S.upgradeError||"Выбери улучшение или коснись ниже, чтобы продолжить";
+    text(hint,360,864,14,"#e0edf4",700);
+    panel(150,890,420,38,12,"rgba(255,255,255,.08)","rgba(255,255,255,.15)");
+    text("ПРОДОЛЖИТЬ БЕЗ ПОКУПКИ",360,909,13,"#d4e7ef",800);
+  }
+  if(S.toast && performance.now()<S.toastUntil){
+    panel(120,340,480,54,15,"rgba(100,30,48,.95)","rgba(255,125,145,.5)");
+    text(S.toast,360,367,16,"#fff",800);
+  }
+}
+function upgradeCost(key) {
+  const u=S.user||{};
+  const levels={
+    crowd:Math.max(1,Math.floor(((u.start_count||10)-10)/3)+1),
+    speed:Math.max(1,u.fire_rate||1),
+    cannon:Math.max(1,u.cannon_hp||1),
+    damage:Math.max(1,u.damage||1)
+  };
+  return ({crowd:10,speed:15,cannon:12,damage:18}[key])*levels[key];
+}
+function draw(t) {
+  ctx.save();
+  if(S.shake>0){ctx.translate(rand(-S.shake,S.shake),rand(-S.shake,S.shake));S.shake=Math.max(0,S.shake-.6);}
+  drawBackground(t);drawFortress(t);
+  for(const g of S.gates) drawGate(g,t);
+  for(const m of S.mobs) drawUnit(m,t);
+  for(const p of S.particles){
+    ctx.globalAlpha=clamp(p.life/p.max,0,1);ctx.fillStyle=p.color;
+    ctx.beginPath();ctx.arc(p.x,p.y,p.size,0,Math.PI*2);ctx.fill();
+  }
+  ctx.globalAlpha=1;drawCannon(t);drawHud();ctx.restore();
+  drawOverlay();
+}
+function pointerPoint(e) {
+  const r=canvas.getBoundingClientRect();
+  return {x:(e.clientX-r.left)/r.width*W,y:(e.clientY-r.top)/r.height*H};
+}
+function hit(x,y,c){return x>=c.x&&x<=c.x+288&&y>=c.y&&y<=c.y+94;}
+canvas.addEventListener("pointerdown",async e=>{
+  e.preventDefault();canvas.setPointerCapture?.(e.pointerId);
+  const p=pointerPoint(e);S.cannonX=clamp(p.x,60,W-60);
+  if(S.state==="loading") return;
+  if(S.state==="ready"){
+    S.dragging=true;
+    if(!S.runStarting) startRun();
+    return;
+  }
+  if(S.state==="playing"){S.dragging=true;return;}
+  if(S.state==="win"||S.state==="lose"){
+    if(S.finishPending||S.upgradeBusy) return;
+    if(S.finishError){finish(S.state==="win");return;}
+    const cards=[
+      {key:"crowd",x:62,y:612},{key:"speed",x:370,y:612},
+      {key:"cannon",x:62,y:724},{key:"damage",x:370,y:724}
+    ];
+    const chosen=cards.find(c=>hit(p.x,p.y,c));
+    const nextLevel=S.state==="win"?S.level+1:S.level;
+    if(chosen){
+      S.upgradeBusy=true;S.upgradeError="";
+      try{
+        const r=await api("/api/upgrade",{choice:chosen.key});
+        S.user=r.user;S.coins=r.user.coins;S.rating=r.user.rating||0;
+        reset(nextLevel);
+      }catch(err){
+        S.upgradeError=err.message==="not enough coins"?"Не хватает монет":"Не удалось купить улучшение";
+      }finally{S.upgradeBusy=false;}
+    }else{
+      reset(nextLevel);
+    }
+  }
+},{passive:false});
+canvas.addEventListener("pointermove",e=>{
+  if(!S.dragging)return;
+  const p=pointerPoint(e);S.cannonX=clamp(p.x,60,W-60);e.preventDefault();
+},{passive:false});
+canvas.addEventListener("pointerup",()=>S.dragging=false);
+canvas.addEventListener("pointercancel",()=>S.dragging=false);
+
+function loop(t){
+  const dt=Math.min(48,t-S.lastFrame);S.lastFrame=t;
+  update(dt);draw(t);requestAnimationFrame(loop);
+}
+(async()=>{
+  try{
+    const r=await api("/api/auth",{});
+    S.user=r.user;S.coins=r.user.coins||0;S.rating=r.user.rating||0;
+    reset(r.user.level||1);S.state="ready";
+  }catch(e){
+    console.error("Crowd Gates auth:",e);
+    S.state="ready";S.toast="Открой игру через кнопку бота";S.toastUntil=performance.now()+4000;
   }
   requestAnimationFrame(loop);
+})();
 })();
