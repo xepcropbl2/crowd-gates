@@ -107,6 +107,10 @@ async def db_init():
             rating_gain INTEGER NOT NULL DEFAULT 0
         )
         """)
+        cur = await db.execute("PRAGMA table_info(run_sessions)")
+        session_columns = {row[1] for row in await cur.fetchall()}
+        if "upgrade_choice" not in session_columns:
+            await db.execute("ALTER TABLE run_sessions ADD COLUMN upgrade_choice TEXT")
         cur = await db.execute("PRAGMA table_info(users)")
         columns = {row[1] for row in await cur.fetchall()}
         for name, definition in [
@@ -455,24 +459,32 @@ async def run_finish(payload: dict, u: dict = Depends(verify)):
     except (TypeError, ValueError):
         raise HTTPException(400, "invalid kills")
 
+    choices = {"speed": ("fire_rate", 1), "cannon": ("cannon_hp", 20), "damage": ("damage", 1)}
+    choice = payload.get("upgrade_choice")
+    if choice is not None and (not payload["win"] or choice not in choices):
+        raise HTTPException(400, "invalid upgrade choice")
+
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         await db.execute("BEGIN IMMEDIATE")
-        cur = await db.execute(
-            "SELECT * FROM run_sessions WHERE run_id=? AND telegram_id=?",
-            (run_id, u["id"]),
-        )
+        cur = await db.execute("SELECT * FROM run_sessions WHERE run_id=? AND telegram_id=?", (run_id, u["id"]))
         session = await cur.fetchone()
         if not session:
             await db.rollback()
             raise HTTPException(404, "run session not found")
+
+        # Retries are idempotent: a completed stage can receive one upgrade only.
         if session["status"] == "finished":
+            saved_choice = session["upgrade_choice"]
+            if choice and saved_choice and saved_choice != choice:
+                await db.rollback()
+                raise HTTPException(409, "a different upgrade was already applied")
+            if choice and not saved_choice:
+                column, increment = choices[choice]
+                await db.execute(f"UPDATE users SET {column}={column}+? WHERE telegram_id=?", (increment, u["id"]))
+                await db.execute("UPDATE run_sessions SET upgrade_choice=? WHERE run_id=?", (choice, run_id))
             await db.commit()
-            return {
-                "reward": int(session["reward"]),
-                "rating_gain": int(session["rating_gain"]),
-                "user": await get_user(u["id"]),
-            }
+            return {"reward": int(session["reward"]), "rating_gain": int(session["rating_gain"]), "user": await get_user(u["id"])}
         if session["status"] != "active":
             await db.rollback()
             raise HTTPException(409, "run session is not active")
@@ -489,61 +501,19 @@ async def run_finish(payload: dict, u: dict = Depends(verify)):
         level = int(session["level"])
         reward = 0
         rating_gain = 0
-        await db.execute(
-            "UPDATE run_sessions SET status='finished', finished_at=?, reward=?, rating_gain=? WHERE run_id=? AND status='active'",
-            (now, reward, rating_gain, run_id),
-        )
+        await db.execute("UPDATE run_sessions SET status='finished', finished_at=?, reward=?, rating_gain=?, upgrade_choice=? WHERE run_id=? AND status='active'", (now, reward, rating_gain, choice, run_id))
         await db.execute("UPDATE users SET coins=0 WHERE telegram_id=?", (u["id"],))
         if payload["win"]:
-            await db.execute(
-                "UPDATE users SET level=level+1, wins=wins+1, total_runs=total_runs+1, "
-                "total_kills=total_kills+?, best_level=MAX(best_level,?), "
-                "current_streak=current_streak+1, "
-                "best_streak=MAX(best_streak,current_streak+1), "
-                "bosses_defeated=bosses_defeated+? WHERE telegram_id=?",
-                (kills, level, 1 if payload.get("boss_defeated") is True else 0, u["id"]),
-            )
+            await db.execute("UPDATE users SET level=level+1, wins=wins+1, total_runs=total_runs+1, total_kills=total_kills+?, best_level=MAX(best_level,?), current_streak=current_streak+1, best_streak=MAX(best_streak,current_streak+1), bosses_defeated=bosses_defeated+? WHERE telegram_id=?", (kills, level, 1 if payload.get("boss_defeated") is True else 0, u["id"]))
+            if choice:
+                column, increment = choices[choice]
+                await db.execute(f"UPDATE users SET {column}={column}+? WHERE telegram_id=?", (increment, u["id"]))
         else:
-            await db.execute(
-                "UPDATE users SET level=1, losses=losses+1, total_runs=total_runs+1, "
-                "total_kills=total_kills+?, best_level=MAX(best_level,?), current_streak=0 WHERE telegram_id=?",
-                (kills, level, u["id"]),
-            )
-        await db.execute(
-            "INSERT INTO runs(telegram_id,level,result,reward,kills,rating_gain) VALUES(?,?,?,?,?,?)",
-            (u["id"], level, "win" if payload["win"] else "lose", reward, kills, rating_gain),
-        )
+            await db.execute("UPDATE users SET level=1, losses=losses+1, total_runs=total_runs+1, total_kills=total_kills+?, best_level=MAX(best_level,?), current_streak=0 WHERE telegram_id=?", (kills, level, u["id"]))
+        await db.execute("INSERT INTO runs(telegram_id,level,result,reward,kills,rating_gain) VALUES(?,?,?,?,?,?)", (u["id"], level, "win" if payload["win"] else "lose", reward, kills, rating_gain))
         await db.commit()
 
-    return {
-        "reward": reward,
-        "rating_gain": rating_gain,
-        "user": await get_user(u["id"]),
-    }
-
-
-@app.post("/api/upgrade")
-async def upgrade(payload: dict, u: dict = Depends(verify)):
-    # One free permanent defensive upgrade is selected after every cleared stage.
-    choices = {
-        "speed": ("fire_rate", 1),
-        "cannon": ("cannon_hp", 20),
-        "damage": ("damage", 1),
-    }
-    choice = payload.get("choice")
-    if choice not in choices:
-        raise HTTPException(400, "unknown upgrade")
-    column, increment = choices[choice]
-    async with aiosqlite.connect(DB_PATH) as db:
-        cur = await db.execute(
-            "UPDATE users SET " + column + "=" + column + "+? WHERE telegram_id=?",
-            (increment, u["id"]),
-        )
-        if cur.rowcount != 1:
-            raise HTTPException(404, "user not found")
-        await db.execute("UPDATE users SET coins=0 WHERE telegram_id=?", (u["id"],))
-        await db.commit()
-    return {"user": await get_user(u["id"]), "choice": choice}
+    return {"reward": reward, "rating_gain": rating_gain, "user": await get_user(u["id"])}
 
 @app.get("/api/leaderboard")
 async def leaderboard():
