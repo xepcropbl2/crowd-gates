@@ -201,7 +201,9 @@ async function finish(win) {
     S.user=r.user; S.rating=r.user.rating||0;S.reward=r.reward||0;S.ratingGain=r.rating_gain||0;
     if(win&&S.pendingUpgradeChoice){const choice=S.pendingUpgradeChoice;S.finishPending=false;await applyUpgrade(choice);}
   } catch(e) {
-    S.finishError="Не удалось сохранить результат. Нажми «ПРОДОЛЖИТЬ», чтобы повторить.";console.error(e);
+    const detail=String(e?.message||"неизвестная ошибка").slice(0,90);
+    S.finishError="ОШИБКА СОХРАНЕНИЯ: "+detail+" · нажми, чтобы повторить";
+    console.error("Crowd Gates finish failed:",e);
   } finally { S.finishPending=false; }
 }
 function endRun(win,reason="") {
@@ -710,7 +712,7 @@ function drawOverlay() {
     const hint=S.finishPending?"СОХРАНЯЕМ РЕЗУЛЬТАТ...":S.finishError||"Новый забег начнётся с первого этапа";
     text(hint,360,895,14,"#e0edf4",700);
     panel(112,920,496,66,18,"#087e9d","#4fe6ff");
-    text("НАЧАТЬ ЗАНОВО",360,953,21,"#fff",900);
+    text(S.finishError?"ПОВТОРИТЬ СОХРАНЕНИЕ":"НАЧАТЬ ЗАНОВО",360,953, S.finishError?18:21,"#fff",900);
   }
   if(S.state==="win"){
     ctx.fillStyle="rgba(2,8,16,.78)";ctx.fillRect(0,0,W,H);
