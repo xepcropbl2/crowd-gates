@@ -224,6 +224,7 @@ async def profile_text(tg_id: int) -> str:
     history = "\n".join(
         f"{'🟢' if r['result']=='win' else '🔴'} Этап {r['level']} · "
         f"{'Победа' if r['result']=='win' else 'Поражение'} · {r['kills']} убийств"
+        f"{' · 🏅 Бонус босса +' + str(r['reward']) if r['reward'] else ''}"
         for r in recent
     ) or "Пока нет завершённых боёв."
     return (
