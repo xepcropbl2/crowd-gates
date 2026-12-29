@@ -121,6 +121,7 @@ async def db_init():
             ("best_level", "INTEGER DEFAULT 1"),
             ("current_streak", "INTEGER DEFAULT 0"),
             ("best_streak", "INTEGER DEFAULT 0"),
+            ("bosses_defeated", "INTEGER DEFAULT 0"),
             ("registered_at", "TEXT"),
         ]:
             if name not in columns:
@@ -497,7 +498,7 @@ async def run_finish(payload: dict, u: dict = Depends(verify)):
         level = int(session["level"])
         survived = max(0, min(3600, int(duration)))
         boss_bonus = min(120, 35 + level * 5) if payload.get("boss_defeated") is True else 0
-        reward = min(320, 5 + level * (12 if payload["win"] else 3) + kills // 3 + survived // 20 + boss_bonus)
+        reward = min(320, 5 + level * 12 + kills // 3 + survived // 20 + boss_bonus) if payload["win"] else 0
         rating_gain = (
             level * 20 + kills * 3 + survived // 2
             if payload["win"] else kills + survived // 4
@@ -515,8 +516,9 @@ async def run_finish(payload: dict, u: dict = Depends(verify)):
                 "UPDATE users SET level=level+1, wins=wins+1, total_runs=total_runs+1, "
                 "total_kills=total_kills+?, best_level=MAX(best_level,?), "
                 "current_streak=current_streak+1, "
-                "best_streak=MAX(best_streak,current_streak+1) WHERE telegram_id=?",
-                (kills, level, u["id"]),
+                "best_streak=MAX(best_streak,current_streak+1), "
+                "bosses_defeated=bosses_defeated+? WHERE telegram_id=?",
+                (kills, level, 1 if payload.get("boss_defeated") is True else 0, u["id"]),
             )
         else:
             await db.execute(
