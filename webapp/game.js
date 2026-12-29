@@ -155,6 +155,9 @@ function spawnBlue(x) {
     maxHp:kind==="heavy"?3:kind==="marksman"?1:2,
     damage:power*(kind==="heavy"?1.55:kind==="marksman"?.8:1),
     range:kind==="marksman"?142:0,nextShot:0,shield:0,
+    radius:kind==="heavy"?18:kind==="marksman"?13:15,
+    mass:kind==="heavy"?2.25:kind==="marksman"?.82:1,
+    vx:rand(-.35,.35),vy:0,contactCooldown:0,
     passed:new Set(),phase:rand(0,6)
   };
   S.mobs.push(unit);
@@ -172,6 +175,9 @@ function spawnRed() {
       maxHp:kind==="tank"?4:kind==="runner"?2:1,
       damage:kind==="tank"?2.2:kind==="runner"?1.35:1,
       speed:kind==="runner"?speed*1.3:kind==="tank"?speed*.72:speed,
+      radius:kind==="tank"?20:kind==="runner"?12:15,
+      mass:kind==="tank"?2.8:kind==="runner"?.72:1,
+      vx:rand(-.28,.28),vy:0,contactCooldown:0,
       phase:rand(0,6)
     });
   }
@@ -205,6 +211,68 @@ function endRun(win,reason="") {
   clearPausedGame();
   finish(win);
 }
+function unitRadius(m){
+  if(Number.isFinite(m.radius))return m.radius;
+  return m.kind==="tank"||m.kind==="heavy"?18:m.kind==="runner"?12:15;
+}
+function unitMass(m){
+  if(Number.isFinite(m.mass))return m.mass;
+  return m.kind==="tank"?2.8:m.kind==="heavy"?2.25:m.kind==="runner"?.72:1;
+}
+function solveUnitCollisions(k){
+  // Spatial hashing keeps collision work close to linear even with several hundred units.
+  const cell=48;
+  for(let pass=0;pass<2;pass++){
+    const grid=new Map();
+    for(let i=0;i<S.mobs.length;i++){
+      const m=S.mobs[i];if(m.dead)continue;
+      const key=Math.floor(m.x/cell)+":"+Math.floor(m.y/cell);
+      if(!grid.has(key))grid.set(key,[]);
+      grid.get(key).push(i);
+    }
+    for(let i=0;i<S.mobs.length;i++){
+      const a=S.mobs[i];if(a.dead)continue;
+      const cx=Math.floor(a.x/cell),cy=Math.floor(a.y/cell);
+      for(let ox=-1;ox<=1;ox++)for(let oy=-1;oy<=1;oy++){
+        const bucket=grid.get((cx+ox)+":"+(cy+oy));if(!bucket)continue;
+        for(const j of bucket){
+          if(j<=i)continue;
+          const b=S.mobs[j];if(b.dead)continue;
+          let dx=b.x-a.x,dy=b.y-a.y;
+          const min=unitRadius(a)+unitRadius(b);
+          const d2=dx*dx+dy*dy;if(d2>=min*min)continue;
+          let dist=Math.sqrt(d2);
+          if(dist<.001){const angle=((i*37+j*19)%360)*Math.PI/180;dx=Math.cos(angle);dy=Math.sin(angle);dist=1;}
+          const nx=dx/dist,ny=dy/dist,overlap=min-dist;
+          const invA=1/unitMass(a),invB=1/unitMass(b),total=invA+invB;
+          // Heavy units resist displacement; light units are pushed farther away.
+          const correction=Math.min(overlap*.72,9);
+          a.x-=nx*correction*(invA/total);a.y-=ny*correction*(invA/total);
+          b.x+=nx*correction*(invB/total);b.y+=ny*correction*(invB/total);
+          const bounce=Math.min(2.6,.45+overlap*.055);
+          a.vx-=nx*bounce*(invA/total);a.vy-=ny*bounce*(invA/total);
+          b.vx+=nx*bounce*(invB/total);b.vy+=ny*bounce*(invB/total);
+          // Combat damage is applied on contact with a short cooldown, not every frame.
+          if(a.team!==b.team&&a.contactCooldown<=0&&b.contactCooldown<=0){
+            const blue=a.team==="blue"?a:b,red=a.team==="red"?a:b;
+            red.hp-=(blue.damage||1);
+            if((blue.shield||0)>0)blue.shield--;
+            else blue.hp-=(red.damage||1);
+            a.contactCooldown=b.contactCooldown=380;
+            particle((a.x+b.x)/2,(a.y+b.y)/2,"#ffd27a",3,1.8);
+            if(red.hp<=0&&!red.dead){red.dead=true;S.kills++;particle(red.x,red.y,"#ff7187",7,2.8);}
+            if(blue.hp<=0&&!blue.dead){blue.dead=true;particle(blue.x,blue.y,"#54dcff",4,1.8);}
+          }
+        }
+      }
+    }
+  }
+  for(const m of S.mobs){
+    if(m.dead)continue;
+    m.x=clamp(m.x,unitRadius(m)+8,W-unitRadius(m)-8);
+    m.vx=clamp(m.vx,-3.2,3.2);m.vy=clamp(m.vy,-2.8,2.8);
+  }
+}
 function update(dt) {
   if(S.state!=="playing") return;
   const k=dt/16.667, now=S.elapsed;
@@ -234,6 +302,9 @@ function update(dt) {
   for(let i=0;i<initial;i++){
     const m=S.mobs[i]; if(m.dead) continue;
     m.prevY=m.y;
+    m.contactCooldown=Math.max(0,(m.contactCooldown||0)-dt);
+    m.x+=(m.vx||0)*k;m.y+=(m.vy||0)*k;
+    const drag=Math.pow(.84,k);m.vx=(m.vx||0)*drag;m.vy=(m.vy||0)*drag;
     if(m.team==="blue"){
       m.y-=m.speed*k;
       for(const g of S.gates){
@@ -267,30 +338,7 @@ function update(dt) {
   }
   if(born.length) S.mobs.push(...born.slice(0,Math.max(0,580-S.mobs.length)));
 
-  const cell=34, grid=new Map();
-  for(const a of S.mobs){
-    if(a.dead) continue;
-    const cx=Math.floor(a.x/cell), cy=Math.floor(a.y/cell);
-    let hit=false;
-    for(let ox=-1;ox<=1&&!hit;ox++) for(let oy=-1;oy<=1&&!hit;oy++){
-      const bucket=grid.get((cx+ox)+":"+(cy+oy)); if(!bucket) continue;
-      for(const b of bucket){
-        if(b.dead||a.team===b.team) continue;
-        const dx=a.x-b.x,dy=a.y-b.y;
-        if(dx*dx+dy*dy<30*30){
-          const blue=a.team==="blue"?a:b, red=a.team==="red"?a:b;
-          red.hp-=(blue.damage||1);
-          if((blue.shield||0)>0) blue.shield--;
-          else blue.hp-=(red.damage||1);
-          particle((a.x+b.x)/2,(a.y+b.y)/2,"#ffd27a",3,1.8);
-          if(red.hp<=0){red.dead=true;S.kills++;particle(red.x,red.y,"#ff7187",7,2.8);}
-          if(blue.hp<=0){blue.dead=true;particle(blue.x,blue.y,"#54dcff",4,1.8);}
-          hit=true;break;
-        }
-      }
-    }
-    if(!a.dead){const key=cx+":"+cy;if(!grid.has(key))grid.set(key,[]);grid.get(key).push(a);}
-  }
+  solveUnitCollisions(k);
   if(S.elapsed>=S.nextRangedAt){
     S.nextRangedAt=S.elapsed+360;
     const reds=S.mobs.filter(m=>m.team==="red"&&!m.dead);
