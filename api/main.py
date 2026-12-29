@@ -50,6 +50,23 @@ async def prevent_stale_webapp_cache(request: Request, call_next):
         response.headers["Pragma"] = "no-cache"
         response.headers["Expires"] = "0"
     return response
+
+@app.middleware("http")
+async def log_run_api_requests(request: Request, call_next):
+    if request.url.path not in {"/api/run/start", "/api/run/finish"}:
+        return await call_next(request)
+    started = time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception:
+        logger.exception("Run API crashed: method=%s path=%s", request.method, request.url.path)
+        raise
+    elapsed_ms = round((time.perf_counter() - started) * 1000)
+    logger.info(
+        "Run API request: method=%s path=%s status=%s elapsed_ms=%s",
+        request.method, request.url.path, response.status_code, elapsed_ms,
+    )
+    return response
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -459,9 +476,11 @@ async def run_start(u: dict = Depends(verify)):
 @app.post("/api/run/finish")
 async def run_finish(payload: dict, u: dict = Depends(verify)):
     if type(payload.get("win")) is not bool:
+        logger.warning("Run finish rejected: reason=invalid_win")
         raise HTTPException(400, "win must be boolean")
     run_id = payload.get("run_id")
     if not isinstance(run_id, str) or not run_id or len(run_id) > 64:
+        logger.warning("Run finish rejected: reason=invalid_run_id")
         raise HTTPException(400, "run_id is required")
     try:
         kills = max(0, min(500, int(payload.get("kills", 0))))
@@ -480,6 +499,7 @@ async def run_finish(payload: dict, u: dict = Depends(verify)):
         session = await cur.fetchone()
         if not session:
             await db.rollback()
+            logger.warning("Run finish rejected: reason=session_not_found run_id=%s", run_id[:12])
             raise HTTPException(404, "run session not found")
 
         # Retries are idempotent: a completed stage can receive one upgrade only.
@@ -496,6 +516,7 @@ async def run_finish(payload: dict, u: dict = Depends(verify)):
             return {"reward": int(session["reward"]), "rating_gain": int(session["rating_gain"]), "user": await get_user(u["id"])}
         if session["status"] != "active":
             await db.rollback()
+            logger.warning("Run finish rejected: reason=session_not_active run_id=%s status=%s", run_id[:12], session["status"])
             raise HTTPException(409, "run session is not active")
 
         now = time.time()
@@ -546,6 +567,7 @@ async def run_finish(payload: dict, u: dict = Depends(verify)):
         )
         await db.commit()
 
+    logger.info("Run finish saved: run_id=%s win=%s kills=%s reward=%s rating_gain=%s", run_id[:12], payload["win"], kills, reward, rating_gain)
     return {"reward": reward, "rating_gain": rating_gain, "user": await get_user(u["id"])}
 
 @app.get("/api/leaderboard")

@@ -22,6 +22,7 @@ on:
       - remove-coins-stage-upgrades
       - release-candidate-boss-upgrade
       - restore-boss-rewards-combat
+      - diagnose-run-save-server-side
   pull_request:
     branches:
       - main
