@@ -16,7 +16,7 @@ canvas.width = W * DPR;
 canvas.height = H * DPR;
 ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
 
-const MAX_ACTIVE_UNITS = 180;
+const MAX_ACTIVE_UNITS = 140;
 const S = {
   state: "loading", user: null, level: 1, rating: 0,
   cannonX: W / 2, crowd: 18, reserve: 18, mobs: [], gates: [],
@@ -34,7 +34,25 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const rand = (a, b) => a + Math.random() * (b - a);
 function fireDelayFor(level) {
   const rank=Math.max(0,(Number(level)||1)-1);
-  return Math.max(48,220/Math.pow(1.12,rank));
+  return Math.max(58,260/Math.pow(1.12,rank));
+}
+function routeLaneX(route) {
+  return [150,360,570][clamp(Math.round(route),0,2)];
+}
+function routeIndexForX(x) {
+  return x<240?0:x>480?2:1;
+}
+function routeXAt(route,y,originX=360) {
+  const lane=routeLaneX(route);
+  if(y>=980) {
+    const t=clamp((1105-y)/125,0,1), eased=t*t*(3-2*t);
+    return originX+(lane-originX)*eased;
+  }
+  if(y<=220) {
+    const t=clamp((220-y)/75,0,1);
+    return lane+(360-lane)*t;
+  }
+  return lane;
 }
 
 async function api(path, body) {
@@ -105,21 +123,19 @@ function tacticalGateType() {
 }
 function makeGateRow(y,index) {
   const rowId="row"+index;
-  // Scatter both choices across the full playable width instead of fixed left/right lanes.
-  const firstX=rand(105,615);
-  let secondX=rand(105,615);
-  for(let tries=0;Math.abs(secondX-firstX)<190&&tries<12;tries++) secondX=rand(105,615);
-  if(Math.abs(secondX-firstX)<190) secondX=firstX<360?rand(390,615):rand(105,330);
-  const left=makeGate(firstX,y+rand(-92,92),undefined,{rowId,lane:"route-a"});
-  const right=makeGate(secondX,y+rand(-92,92),undefined,{rowId,lane:"route-b"});
-  const mathGate=gateType(), tacticalGate=tacticalGateType();
-  if ((index+S.level)%2===0) { left.type=mathGate; right.type=tacticalGate; }
-  else { left.type=tacticalGate; right.type=mathGate; }
-  const row=[left,right];
-  // Very rare moving bonus gate: a high-risk/high-reward extra route.
+  // Three gates are aligned with the three physical routes.
+  const types=[gateType(),tacticalGateType(),tacticalGateType()];
+  for(let i=types.length-1;i>0;i--){
+    const j=Math.floor(Math.random()*(i+1));
+    [types[i],types[j]]=[types[j],types[i]];
+  }
+  const row=[0,1,2].map(route=>makeGate(
+    routeLaneX(route),y+rand(-9,9),types[route],
+    {rowId,lane:["left","center","right"][route],w:136,route}
+  ));
   if(S.level>=7 && Math.random()<.05 && S.mobs.length<MAX_ACTIVE_UNITS-4) {
-    row.push(makeGate(360,y,Math.random()<.88?"x5":"x10",{
-      rowId:rowId+"bonus",lane:"center",w:142,moving:true,baseX:360,amplitude:175,
+    row.push(makeGate(360,y+88,Math.random()<.88?"x5":"x10",{
+      rowId:rowId+"bonus",lane:"bonus",w:112,moving:true,baseX:360,amplitude:155,
       moveRate:rand(.0007,.001),phase:rand(0,6.28)
     }));
   }
@@ -157,15 +173,16 @@ function spawnBlue(x) {
   const elite=S.eliteBuff&&S.level<=S.eliteBuff.throughLevel?S.eliteBuff.type:null;
   const power=(1+Math.max(0,(S.user?.damage||1)-1)*.25)*(elite==="heavy"?1.5:1);
   const unit={
-    x:clamp(x,42,W-42),y:H-175,prevY:H-175,team:"blue",kind,
+    x:clamp(x,42,W-42),originX:clamp(x,42,W-42),route:routeIndexForX(clamp(x,42,W-42)),
+    y:H-175,prevY:H-175,team:"blue",kind,
     speed:rand(6.7,8.2)*(kind==="heavy"?.78:kind==="marksman"?.94:1),
     hp:kind==="heavy"?3:kind==="marksman"?1:2,
     maxHp:kind==="heavy"?3:kind==="marksman"?1:2,
     damage:power*(kind==="heavy"?1.55:kind==="marksman"?.8:1),
     shield:elite==="aegis"?1:0,
     range:kind==="marksman"?142:0,nextShot:0,
-    radius:kind==="heavy"?23:kind==="marksman"?17:19,
-    mass:kind==="heavy"?2.8:kind==="marksman"?1.05:1.25,
+    radius:kind==="heavy"?25:kind==="marksman"?19:21,
+    mass:kind==="heavy"?3.08:kind==="marksman"?1.16:1.38,
     vx:rand(-.35,.35),vy:0,contactCooldown:0,
     passed:new Set(),phase:rand(0,6)
   };
@@ -186,8 +203,8 @@ function spawnRed() {
       maxHp:Math.ceil((kind==="tank"?4:kind==="runner"?2:1)*scale),
       damage:(kind==="tank"?2.2:kind==="runner"?1.35:1)*damageScale,
       speed:kind==="runner"?speed*1.3:kind==="tank"?speed*.72:speed,
-      radius:kind==="tank"?25:kind==="runner"?16:19,
-      mass:kind==="tank"?3.5:kind==="runner"?.95:1.25,
+      radius:kind==="tank"?28:kind==="runner"?18:21,
+      mass:kind==="tank"?3.85:kind==="runner"?1.05:1.38,
       vx:rand(-.28,.28),vy:0,contactCooldown:0,
       phase:rand(0,6)
     });
@@ -337,6 +354,11 @@ function update(dt) {
       // Keep normal lane movement during boss combat. Units still cross and activate gates;
       // the boss is damaged when they naturally pass close to it.
       m.y-=m.speed*k;
+      // The cannon chooses a route at launch; units follow the curved track automatically.
+      if(Number.isInteger(m.route)){
+        const targetX=routeXAt(m.route,m.y,m.originX??m.x);
+        m.x+=(targetX-m.x)*(1-Math.pow(.72,k));
+      }
       for(const g of S.gates){
         if(Math.abs(m.y-g.y)>100 || m.passed.has(g.id)) continue;
         const before=m.prevY-g.prevY, after=m.y-g.y;
@@ -355,10 +377,10 @@ function update(dt) {
           } else if(g.type==="shield") {
             m.shield=Math.min(3,(m.shield||0)+1); m.buff="ЩИТ";
           } else if(g.type==="speed") {
-            m.speed*=1.18; m.buff="СКОРОСТЬ";
+            m.speed*=1.24; m.damage*=1.12; m.buff="РЫВОК";
           } else if(g.type==="size") {
-            m.radius=Math.min(34,unitRadius(m)*1.24); m.mass=Math.min(5.5,unitMass(m)*1.35);
-            m.hp+=1; m.maxHp+=1; m.buff="РОСТ";
+            m.radius=Math.min(38,unitRadius(m)*1.20); m.mass=Math.min(6.2,unitMass(m)*1.25);
+            m.hp+=1; m.maxHp+=1; m.damage*=1.10; m.speed*=.96; m.buff="ТЯЖЁЛЫЙ";
           }
         }
       }
@@ -461,6 +483,31 @@ function drawBackground(t) {
   rail.addColorStop(.92,"rgba(41,210,222,.34)");rail.addColorStop(1,"rgba(41,210,222,0)");
   ctx.fillStyle=rail;ctx.fillRect(0,150,720,970);
   ctx.fillStyle="#102e40";ctx.fillRect(0,150,18,970);ctx.fillRect(702,150,18,970);
+  drawRouteNetwork(t);
+}
+function drawRouteNetwork(t) {
+  const active=routeIndexForX(S.cannonX),lanes=[150,360,570];
+  ctx.save();
+  for(let i=0;i<3;i++){
+    const x=lanes[i],selected=i===active;
+    ctx.lineCap="round";ctx.lineJoin="round";
+    ctx.beginPath();ctx.moveTo(360,1120);
+    ctx.bezierCurveTo(360,1060,x,1030,x,960);
+    ctx.lineTo(x,285);
+    ctx.bezierCurveTo(x,220,360,190,360,150);
+    ctx.strokeStyle="rgba(2,10,20,.62)";ctx.lineWidth=selected?146:132;ctx.stroke();
+    ctx.strokeStyle=selected?"rgba(70,221,255,.32)":"rgba(91,174,205,.12)";
+    ctx.lineWidth=selected?5:3;ctx.stroke();
+    ctx.setLineDash([13,19]);
+    ctx.strokeStyle=selected?"rgba(147,239,255,.62)":"rgba(124,191,211,.22)";
+    ctx.lineWidth=2;ctx.stroke();ctx.setLineDash([]);
+    for(const y of [900,760,620,480,340]){
+      const pulse=(t*.0007+i*.22+y*.01)%1;
+      ctx.fillStyle=selected?"rgba(121,235,255,.24)":"rgba(130,192,211,.10)";
+      ctx.beginPath();ctx.arc(x,y+(pulse-.5)*8,3,0,Math.PI*2);ctx.fill();
+    }
+  }
+  ctx.restore();
 }
 function drawFortress(t) {
   ctx.save();
@@ -487,7 +534,7 @@ function drawGate(g,t) {
   ctx.shadowBlur=0;ctx.lineWidth=3;ctx.strokeStyle=color;ctx.stroke();
   rounded(-g.w/2+10,-25,g.w-20,7,4);ctx.fillStyle="rgba(255,255,255,.16)";ctx.fill();
   const symbols={x2:"× 2",x3:"× 3",x5:"× 5",x10:"× 10",div2:"÷ 2",damage:"⚔",shield:"◇",speed:"»",size:"⬆"};
-  const labels={x2:"ЕЩЁ БОЙЦЫ",x3:"ЕЩЁ БОЙЦЫ",x5:"РЕДКИЙ БОНУС",x10:"РЕДКИЙ БОНУС",div2:"ПОТЕРЯ БОЙЦОВ",damage:"УСИЛЕНИЕ УРОНА",shield:"ЩИТ ОТРЯДА",speed:"УСКОРЕНИЕ",size:"РОСТ ЮНИТОВ"};
+  const labels={x2:"ЕЩЁ БОЙЦЫ",x3:"ЕЩЁ БОЙЦЫ",x5:"РЕДКИЙ БОНУС",x10:"РЕДКИЙ БОНУС",div2:"ПОТЕРЯ БОЙЦОВ",damage:"УСИЛЕНИЕ УРОНА",shield:"ЩИТ ОТРЯДА",speed:"РЫВОК + УРОН",size:"ТЯЖЁЛЫЕ БОЙЦЫ"};
   text(symbols[g.type]||"★",0,-1,35,"#fff",900);
   text(labels[g.type]||(g.moving?"РЕДКИЙ БОНУС":"УСИЛЕНИЕ"),0,23,10,good?"#baf4ff":"#ffd0da",800);
   ctx.restore();
