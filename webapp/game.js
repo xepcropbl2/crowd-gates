@@ -100,8 +100,13 @@ function tacticalGateType() {
 }
 function makeGateRow(y,index) {
   const rowId="row"+index;
-  const left=makeGate(rand(190,265),y,undefined,{rowId,lane:"left"});
-  const right=makeGate(rand(455,530),y,undefined,{rowId,lane:"right"});
+  // Scatter both choices across the full playable width instead of fixed left/right lanes.
+  const firstX=rand(105,615);
+  let secondX=rand(105,615);
+  for(let tries=0;Math.abs(secondX-firstX)<190&&tries<12;tries++) secondX=rand(105,615);
+  if(Math.abs(secondX-firstX)<190) secondX=firstX<360?rand(390,615):rand(105,330);
+  const left=makeGate(firstX,y,undefined,{rowId,lane:"route-a"});
+  const right=makeGate(secondX,y,undefined,{rowId,lane:"route-b"});
   const mathGate=gateType(), tacticalGate=tacticalGateType();
   if ((index+S.level)%2===0) { left.type=mathGate; right.type=tacticalGate; }
   else { left.type=tacticalGate; right.type=mathGate; }
@@ -541,14 +546,14 @@ canvas.addEventListener("pointerdown",async e=>{
   S.cannonX=clamp(p.x,60,W-60);
   if(S.state==="win"||S.state==="lose"){
     if(S.finishPending||S.upgradeBusy) return;
-    if(p.y>=950&&p.y<=1000){S.state="menu";S.dragging=false;return;}
+    if(p.y>=950&&p.y<=1000){S.state="menu";S.dragging=false;if(S.state==="lose")clearPausedGame();return;}
     if(S.finishError){finish(S.state==="win");return;}
     const cards=[
       {key:"speed",x:62,y:650},{key:"cannon",x:370,y:650},
       {key:"damage",x:216,y:762}
     ];
     const chosen=cards.find(c=>hit(p.x,p.y,c));
-    const nextLevel=S.state==="win"?S.level+1:S.level;
+    const nextLevel=S.state==="win"?S.level+1:1;
     if(chosen){
       S.upgradeBusy=true;S.upgradeError="";
       try{
