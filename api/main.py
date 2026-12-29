@@ -143,6 +143,7 @@ async def db_init():
                 best_level=MAX(best_level, COALESCE((SELECT MAX(level) FROM runs WHERE runs.telegram_id=users.telegram_id),1)),
                 registered_at=COALESCE(registered_at,CURRENT_TIMESTAMP)
         """)
+        await db.execute("UPDATE users SET coins=0")
         await db.commit()
 
 
@@ -232,7 +233,6 @@ async def profile_text(tg_id: int) -> str:
         f"💀 Убийства: <b>{user.get('total_kills',0)}</b>\n"
         f"🔥 Серия побед: <b>{user.get('current_streak',0)}</b> "
         f"(рекорд {user.get('best_streak',0)})\n"
-        f"🪙 Монеты: <b>{user.get('coins',0)}</b>\n"
         f"📅 В игре с: <b>{(user.get('registered_at') or 'неизвестно')[:10]}</b>\n\n"
         f"<b>Последние 10 боёв</b>\n{history}"
     )
@@ -498,19 +498,13 @@ async def run_finish(payload: dict, u: dict = Depends(verify)):
         level = int(session["level"])
         survived = max(0, min(3600, int(duration)))
         boss_bonus = min(120, 35 + level * 5) if payload.get("boss_defeated") is True else 0
-        reward = min(320, 5 + level * 12 + kills // 3 + survived // 20 + boss_bonus) if payload["win"] else 0
-        rating_gain = (
-            level * 20 + kills * 3 + survived // 2
-            if payload["win"] else kills + survived // 4
-        )
+        reward = 0
+        rating_gain = 0
         await db.execute(
             "UPDATE run_sessions SET status='finished', finished_at=?, reward=?, rating_gain=? WHERE run_id=? AND status='active'",
             (now, reward, rating_gain, run_id),
         )
-        await db.execute(
-            "UPDATE users SET coins=coins+?, rating=rating+? WHERE telegram_id=?",
-            (reward, rating_gain, u["id"]),
-        )
+        await db.execute("UPDATE users SET coins=0 WHERE telegram_id=?", (u["id"],))
         if payload["win"]:
             await db.execute(
                 "UPDATE users SET level=level+1, wins=wins+1, total_runs=total_runs+1, "
@@ -541,29 +535,26 @@ async def run_finish(payload: dict, u: dict = Depends(verify)):
 
 @app.post("/api/upgrade")
 async def upgrade(payload: dict, u: dict = Depends(verify)):
+    # One free permanent defensive upgrade is selected after every cleared stage.
     choices = {
-        "crowd": ("start_count", 3, 10, 10),
-        "speed": ("fire_rate", 1, 15, 1),
-        "cannon": ("cannon_hp", 20, 12, 1),
-        "damage": ("damage", 1, 18, 1),
+        "speed": ("fire_rate", 1),
+        "cannon": ("cannon_hp", 20),
+        "damage": ("damage", 1),
     }
     choice = payload.get("choice")
     if choice not in choices:
         raise HTTPException(400, "unknown upgrade")
-    column, increment, base_cost, initial_value = choices[choice]
+    column, increment = choices[choice]
     async with aiosqlite.connect(DB_PATH) as db:
-        db.row_factory = aiosqlite.Row
-        cur = await db.execute("SELECT coins, " + column + " FROM users WHERE telegram_id=?", (u["id"],))
-        row = await cur.fetchone()
-        if not row:
+        cur = await db.execute(
+            "UPDATE users SET " + column + "=" + column + "+? WHERE telegram_id=?",
+            (increment, u["id"]),
+        )
+        if cur.rowcount != 1:
             raise HTTPException(404, "user not found")
-        tier = max(1, (int(row[column]) - initial_value) // increment + 1)
-        cost = base_cost * tier
-        if row["coins"] < cost:
-            raise HTTPException(400, "not enough coins")
-        await db.execute("UPDATE users SET coins=coins-?, " + column + "=" + column + "+? WHERE telegram_id=?", (cost, increment, u["id"]))
+        await db.execute("UPDATE users SET coins=0 WHERE telegram_id=?", (u["id"],))
         await db.commit()
-    return {"user": await get_user(u["id"]), "cost": cost}
+    return {"user": await get_user(u["id"]), "choice": choice}
 
 @app.get("/api/leaderboard")
 async def leaderboard():
