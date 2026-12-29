@@ -40,9 +40,10 @@ const S = {
   lastRed: 0,
   redRate: 1500,
   reward: 0,
+  kills: 0,
   user: null,
   nextGateId: 1,
-  divCounter: 0,
+  ratingGain: 0,
   reason: "",
   dragging: false,
   lastT: performance.now(),
@@ -65,8 +66,11 @@ async function api(path, body) {
 
 function randType(level) {
   const r = Math.random();
+
+  // На первых уровнях учим базовой механике, затем понемногу добавляем ×3.
+  if (level < 3) return r < 0.55 ? "x2" : "div2";
   if (r < 0.45) return "x2";
-  if (r < 0.70) return level >= 3 ? "x3" : "x2";
+  if (r < 0.60) return "x3";
   return "div2";
 }
 
@@ -78,6 +82,7 @@ function makeGate(x, y) {
     w: 190,
     h: 32,
     type: randType(S.level),
+    divCounter: 0,
   };
 }
 
@@ -98,17 +103,22 @@ function reset(level, startCount = 15) {
   S.level = level;
   S.gates = makeInitialGates();
   S.mobs = [];
-  S.baseHP = 120 + level * 25;
+  // Здоровье базы растёт плавно: уровни становятся длиннее,
+  // но не превращаются в чрезмерно затяжные марафоны.
+  S.baseHP = 120 + level * 15;
   S.baseMaxHP = S.baseHP;
-  S.playerHP = 100;
-  S.crowd = startCount + level * 2;
+  S.playerHP = 100 + Math.max(0, ((S.user?.cannon_hp || 1) - 1) * 20);
+  S.kills = 0;
+  // Постоянные улучшения игрока влияют на каждую новую попытку.
+  S.crowd = startCount + Math.min(24, level * 2);
   S.maxCrowd = S.crowd;
   S.elapsed = 0;
   S.lastShot = 0;
   S.lastRed = 0;
-  S.redRate = Math.max(700, 1600 - level * 80);
+  // Частота волн растёт постепенно и не опускается ниже 900 мс.
+  S.redRate = Math.max(900, 1700 - level * 55);
   S.reward = 0;
-  S.divCounter = 0;
+  S.ratingGain = 0;
   S.reason = "";
   S.state = "ready";
 }
@@ -118,19 +128,32 @@ function spawnBlue(x) {
     x,
     y: H - 85,
     team: "blue",
-    speed: 7.5,
+    speed: 7.5 + Math.max(0, (S.user?.damage || 1) - 1) * 0.35,
     passed: new Set(),
   });
 }
 
 function spawnRed(level) {
-  const n = 1 + Math.floor(level / 3);
-  for (let i = 0; i < n; i++) {
+  // Число противников увеличивается раз в несколько уровней,
+  // а скорость ограничена, чтобы поздняя игра оставалась честной.
+  const n = Math.min(4, 1 + Math.floor(Math.max(0, level - 1) / 4));
+  const redAlive = S.mobs.reduce(
+    (count, mob) => count + (mob.team === "red" && !mob.dead ? 1 : 0),
+    0
+  );
+  const room = Math.max(0, 45 - redAlive);
+  const speed = Math.min(4.2, 2.2 + level * 0.055);
+
+  for (let i = 0; i < Math.min(n, room); i++) {
+    const roll = Math.random();
+    const kind = roll < 0.16 ? "tank" : roll < 0.38 ? "runner" : "normal";
     S.mobs.push({
       x: 80 + Math.random() * (W - 160),
       y: 95,
       team: "red",
-      speed: 2.4 + level * 0.08,
+      kind,
+      hp: kind === "tank" ? 2 : 1,
+      speed: kind === "runner" ? speed * 1.45 : kind === "tank" ? speed * 0.72 : speed,
     });
   }
 }
@@ -150,10 +173,11 @@ function lose(reason) {
 
 async function finish(winFlag) {
   try {
-    const r = await api("/api/run/finish", { win: winFlag, level: S.level });
+    const r = await api("/api/run/finish", { win: winFlag, kills: S.kills, survived: Math.floor(S.elapsed / 1000) });
     S.user = r.user;
     S.coins = r.user.coins;
     S.reward = r.reward;
+    S.ratingGain = r.rating_gain || 0;
   } catch (e) {
     console.error(e);
   }
@@ -178,6 +202,7 @@ function update(dt) {
       minY = g.y;
       g.x = [W * 0.28, W * 0.50, W * 0.72][Math.floor(Math.random() * 3)];
       g.type = randType(S.level);
+      g.divCounter = 0;
       g.id = S.nextGateId++;
     }
   }
@@ -187,7 +212,8 @@ function update(dt) {
   S.elapsed += dt;
 
   // Стрельба ТОЛЬКО пока палец зажат
-  if (S.dragging && S.crowd > 0 && S.elapsed - S.lastShot > 130) {
+  const fireDelay = Math.max(70, 130 - Math.max(0, (S.user?.fire_rate || 1) - 1) * 8);
+  if (S.dragging && S.crowd > 0 && S.elapsed - S.lastShot > fireDelay) {
     S.lastShot = S.elapsed;
     S.crowd -= 1;
     spawnBlue(S.cannonX);
@@ -199,8 +225,13 @@ function update(dt) {
     spawnRed(S.level);
   }
 
+  // Новые персонажи добавляем после обхода: иначе они могут обновиться дважды за кадр.
+  const spawnedThisFrame = [];
+  const mobsAtFrameStart = S.mobs.length;
+
   // Движение мобов и ворот
-  for (const m of S.mobs) {
+  for (let mobIndex = 0; mobIndex < mobsAtFrameStart; mobIndex++) {
+    const m = S.mobs[mobIndex];
     if (m.dead) continue;
 
     if (m.team === "blue") {
@@ -217,26 +248,28 @@ function update(dt) {
         ) {
           m.passed.add(g.id);
           if (g.type === "x2") {
-            S.mobs.push({
+            spawnedThisFrame.push({
               ...m,
               x: Math.max(20, Math.min(W - 20, m.x + 18)),
               passed: new Set(m.passed),
             });
           } else if (g.type === "x3") {
-            S.mobs.push({
+            spawnedThisFrame.push({
               ...m,
               x: Math.max(20, Math.min(W - 20, m.x - 18)),
               passed: new Set(m.passed),
             });
-            S.mobs.push({
+            spawnedThisFrame.push({
               ...m,
               x: Math.max(20, Math.min(W - 20, m.x + 18)),
               passed: new Set(m.passed),
             });
           } else if (g.type === "div2") {
             // Реальное деление пополам: каждый второй исчезает
-            S.divCounter += 1;
-            if (S.divCounter % 2 === 0) {
+            // У каждого шлюза собственный счётчик: соседние ÷2
+            // не должны влиять друг на друга.
+            g.divCounter += 1;
+            if (g.divCounter % 2 === 0) {
               m.dead = true;
             }
           }
@@ -259,20 +292,53 @@ function update(dt) {
     }
   }
 
-  // Столкновения синих и красных
-  for (let i = 0; i < S.mobs.length; i++) {
-    const a = S.mobs[i];
+  // Применяем размножение после обновления исходной толпы.
+  if (spawnedThisFrame.length) {
+    const room = Math.max(0, 600 - S.mobs.length);
+    S.mobs.push(...spawnedThisFrame.slice(0, room));
+  }
+
+  // Столкновения через пространственную сетку: вместо полного O(n²)-перебора
+  // проверяем только соседние ячейки вокруг каждого персонажа.
+  const collisionCellSize = 26;
+  const collisionGrid = new Map();
+
+  for (const a of S.mobs) {
     if (a.dead) continue;
-    for (let j = i + 1; j < S.mobs.length; j++) {
-      const b = S.mobs[j];
-      if (b.dead || a.team === b.team) continue;
-      const dx = a.x - b.x;
-      const dy = a.y - b.y;
-      if (dx * dx + dy * dy < 26 * 26) {
-        a.dead = true;
-        b.dead = true;
-        break;
+
+    const cellX = Math.floor(a.x / collisionCellSize);
+    const cellY = Math.floor(a.y / collisionCellSize);
+    let collided = false;
+
+    for (let ox = -1; ox <= 1 && !collided; ox++) {
+      for (let oy = -1; oy <= 1 && !collided; oy++) {
+        const bucket = collisionGrid.get(`${cellX + ox},${cellY + oy}`);
+        if (!bucket) continue;
+
+        for (const b of bucket) {
+          if (b.dead || a.team === b.team) continue;
+          const dx = a.x - b.x;
+          const dy = a.y - b.y;
+          if (dx * dx + dy * dy < 26 * 26) {
+            const blueUnit = a.team === "blue" ? a : b;
+            const redUnit = a.team === "red" ? a : b;
+            blueUnit.dead = true;
+            redUnit.hp = (redUnit.hp || 1) - 1;
+            if (redUnit.hp <= 0) {
+              redUnit.dead = true;
+              S.kills += 1;
+            }
+            collided = true;
+            break;
+          }
+        }
       }
+    }
+
+    if (!a.dead) {
+      const key = `${cellX},${cellY}`;
+      if (!collisionGrid.has(key)) collisionGrid.set(key, []);
+      collisionGrid.get(key).push(a);
     }
   }
 
@@ -300,101 +366,133 @@ function drawRounded(x, y, w, h, r) {
 }
 
 function draw() {
-  ctx.fillStyle = "#14161e";
+  const bg = ctx.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, "#10213a");
+  bg.addColorStop(0.55, "#0b172b");
+  bg.addColorStop(1, "#07101e");
+  ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
 
-  // База
-  ctx.fillStyle = "#e34b4b";
-  drawRounded(W / 2 - 130, 0, 260, 74, 12);
-  ctx.fill();
-  ctx.fillStyle = "#fff";
-  ctx.font = "bold 26px system-ui";
-  ctx.textAlign = "center";
-  ctx.fillText("BASE", W / 2, 46);
+  const halo = ctx.createRadialGradient(W / 2, H * 0.48, 30, W / 2, H * 0.48, 650);
+  halo.addColorStop(0, "rgba(42,122,190,0.18)");
+  halo.addColorStop(1, "rgba(4,12,24,0)");
+  ctx.fillStyle = halo;
+  ctx.fillRect(0, 0, W, H);
 
-  // Ворота
+  ctx.save();
+  ctx.strokeStyle = "rgba(143,196,242,0.055)";
+  ctx.lineWidth = 1;
+  for (let x = 30; x < W; x += 60) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+  for (let y = 160; y < H; y += 60) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+  ctx.restore();
+
+  // База.
+  const base = ctx.createLinearGradient(0, 8, 0, 88);
+  base.addColorStop(0, "#ff7885"); base.addColorStop(1, "#a92849");
+  ctx.save(); ctx.shadowColor = "rgba(255,67,103,0.4)"; ctx.shadowBlur = 22;
+  ctx.fillStyle = base; drawRounded(W/2 - 150, 12, 300, 66, 20); ctx.fill();
+  ctx.shadowBlur = 0; ctx.fillStyle = "#fff"; ctx.font = "900 25px system-ui"; ctx.textAlign = "center";
+  ctx.fillText("БАЗА", W/2, 54); ctx.restore();
+
+  // Ворота.
   for (const g of S.gates) {
-    const isDiv = g.type === "div2";
-    ctx.fillStyle = isDiv ? "#e34b4b" : "#4bb5e3";
-    ctx.globalAlpha = 0.38;
-    drawRounded(g.x - g.w / 2, g.y - g.h / 2, g.w, g.h, 10);
-    ctx.fill();
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = "#fff";
-    ctx.font = "bold 24px system-ui";
-    ctx.textAlign = "center";
-    const label = g.type === "div2" ? "÷2" : g.type === "x2" ? "×2" : "×3";
-    ctx.fillText(label, g.x, g.y + 8);
+    const div = g.type === "div2";
+    const color = div ? "#ff5d78" : "#38caff";
+    const x = g.x - g.w/2, y = g.y - g.h/2;
+    ctx.save(); ctx.shadowColor = color; ctx.shadowBlur = 16;
+    ctx.fillStyle = div ? "rgba(105,27,52,0.88)" : "rgba(13,75,119,0.88)";
+    drawRounded(x, y, g.w, g.h, 14); ctx.fill();
+    ctx.shadowBlur = 0; ctx.strokeStyle = color; ctx.lineWidth = 4;
+    drawRounded(x, y, g.w, g.h, 14); ctx.stroke();
+    ctx.fillStyle = "rgba(255,255,255,0.14)"; drawRounded(x+8, y+5, g.w-16, 4, 2); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.font = "900 25px system-ui"; ctx.textAlign = "center";
+    ctx.shadowColor = color; ctx.shadowBlur = 9;
+    ctx.fillText(g.type === "div2" ? "÷ 2" : g.type === "x2" ? "× 2" : "× 3", g.x, g.y+9);
+    ctx.restore();
   }
 
-  // Мобы
+  // Толпа и противники.
   for (const m of S.mobs) {
-    ctx.fillStyle = m.team === "blue" ? "#4bb5e3" : "#e34b4b";
-    ctx.beginPath();
-    ctx.arc(m.x, m.y, 11, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Пушка
-  ctx.fillStyle = "#9aa0b5";
-  drawRounded(S.cannonX - 44, H - 64, 88, 64, 10);
-  ctx.fill();
-  ctx.fillStyle = "#0e0f14";
-  ctx.font = "bold 20px system-ui";
-  ctx.textAlign = "center";
-  ctx.fillText(String(S.crowd), S.cannonX, H - 26);
-
-  // HP бары
-  ctx.fillStyle = "#222";
-  ctx.fillRect(20, 88, 220, 14);
-  ctx.fillStyle = "#e34b4b";
-  ctx.fillRect(20, 88, 220 * Math.max(0, S.baseHP / S.baseMaxHP), 14);
-
-  ctx.fillStyle = "#222";
-  ctx.fillRect(W - 240, 88, 220, 14);
-  ctx.fillStyle = "#4bb5e3";
-  ctx.fillRect(W - 240, 88, 220 * Math.max(0, S.playerHP / 100), 14);
-
-  // HUD
-  document.getElementById("hudL").textContent = `Ур. ${S.level} · 🪙 ${S.coins}`;
-  document.getElementById("hudR").textContent = `Толпа: ${S.crowd}`;
-
-  // Экран ожидания
-  if (S.state === "ready") {
-    ctx.fillStyle = "rgba(0,0,0,0.55)";
-    ctx.fillRect(0, 0, W, H);
-    ctx.fillStyle = "#fff";
-    ctx.font = "bold 40px system-ui";
-    ctx.fillText("CROWD GATES", W / 2, H / 2 - 50);
-    ctx.font = "24px system-ui";
-    ctx.fillText("Зажми палец и веди пушкой", W / 2, H / 2 + 10);
-    ctx.fillStyle = "#4bb5e3";
-    ctx.fillText("Стрельба идёт, пока держишь палец", W / 2, H / 2 + 50);
-  }
-
-  // Победа / поражение
-  if (S.state === "win" || S.state === "lose") {
-    ctx.fillStyle = "rgba(0,0,0,0.65)";
-    ctx.fillRect(0, 0, W, H);
-    ctx.fillStyle = "#fff";
-    ctx.font = "bold 42px system-ui";
-    ctx.fillText(
-      S.state === "win" ? `ПОБЕДА! +${S.reward} 🪙` : "ПОРАЖЕНИЕ",
-      W / 2,
-      H / 2 - 20
-    );
-    ctx.font = "24px system-ui";
-    ctx.fillText(
-      S.state === "win" ? "Нажми, чтобы продолжить" : S.reason,
-      W / 2,
-      H / 2 + 30
-    );
-    if (S.state === "lose") {
-      ctx.fillText("Нажми, чтобы повторить", W / 2, H / 2 + 70);
+    const blue = m.team === "blue";
+    const color = blue ? "#43caff" : m.kind === "tank" ? "#ffad54" : m.kind === "runner" ? "#ff4f9a" : "#ff5d72";
+    ctx.save(); ctx.shadowColor = color; ctx.shadowBlur = 11;
+    const grad = ctx.createRadialGradient(m.x-4, m.y-5, 1, m.x, m.y, 14);
+    grad.addColorStop(0, "#fff"); grad.addColorStop(0.3, blue ? "#a5edff" : "#ffd0d8"); grad.addColorStop(1, color);
+    ctx.fillStyle = grad; ctx.beginPath(); ctx.arc(m.x, m.y, m.kind === "tank" ? 14 : 12, 0, Math.PI*2); ctx.fill();
+    ctx.shadowBlur = 0; ctx.strokeStyle = "rgba(255,255,255,0.7)"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(m.x, m.y, m.kind === "tank" ? 14 : 12, 0, Math.PI*2); ctx.stroke();
+    if (!blue && m.kind === "tank" && m.hp > 1) {
+      ctx.fillStyle = "#fff"; ctx.font = "bold 12px system-ui"; ctx.textAlign = "center"; ctx.fillText(String(m.hp), m.x, m.y+4);
     }
+    ctx.restore();
+  }
+
+  // Пушка.
+  const cannon = ctx.createLinearGradient(0, H-115, 0, H-12);
+  cannon.addColorStop(0, "#e5f7ff"); cannon.addColorStop(0.3, "#73a9c8"); cannon.addColorStop(1, "#263e5a");
+  ctx.save(); ctx.shadowColor = "rgba(45,190,255,0.35)"; ctx.shadowBlur = 22;
+  ctx.fillStyle = "rgba(45,190,255,0.12)"; ctx.beginPath(); ctx.ellipse(S.cannonX,H-20,78,18,0,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle = cannon; drawRounded(S.cannonX-43,H-83,86,69,18); ctx.fill();
+  ctx.fillStyle = "#d9f6ff"; drawRounded(S.cannonX-17,H-112,34,48,11); ctx.fill();
+  ctx.shadowBlur = 0; ctx.fillStyle = "#10243b"; drawRounded(S.cannonX-27,H-41,54,24,9); ctx.fill();
+  ctx.fillStyle = "#fff"; ctx.font = "900 20px system-ui"; ctx.textAlign = "center"; ctx.fillText(String(S.crowd),S.cannonX,H-23);
+  ctx.restore();
+
+  // Индикаторы здоровья.
+  function bar(x, y, w, label, value, ratio, color) {
+    ctx.save(); ctx.fillStyle = "rgba(5,14,28,0.84)"; drawRounded(x,y,w,68,16); ctx.fill();
+    ctx.strokeStyle = "rgba(175,218,255,0.16)"; ctx.lineWidth = 2; drawRounded(x,y,w,68,16); ctx.stroke();
+    ctx.textAlign = "left"; ctx.fillStyle = "rgba(225,240,255,0.72)"; ctx.font = "700 15px system-ui"; ctx.fillText(label,x+14,y+23);
+    ctx.fillStyle = "#fff"; ctx.font = "900 21px system-ui"; ctx.fillText(value,x+14,y+49);
+    ctx.fillStyle = "rgba(255,255,255,0.13)"; drawRounded(x+14,y+56,w-28,6,3); ctx.fill();
+    ctx.fillStyle = color; drawRounded(x+14,y+56,(w-28)*Math.max(0,Math.min(1,ratio)),6,3); ctx.fill(); ctx.restore();
+  }
+  bar(18,96,210,"ЗДОРОВЬЕ БАЗЫ",Math.max(0,Math.ceil(S.baseHP))+" / "+S.baseMaxHP,S.baseHP/S.baseMaxHP,"#ff6378");
+  bar(W-228,96,210,"ЗАЩИТА ПУШКИ",Math.max(0,Math.ceil(S.playerHP))+" / "+(100+Math.max(0,((S.user?.cannon_hp||1)-1)*20)),S.playerHP/(100+Math.max(0,((S.user?.cannon_hp||1)-1)*20)),"#42caff");
+
+  ctx.fillStyle = "rgba(5,13,27,0.86)"; drawRounded(W/2-110,94,220,48,16); ctx.fill();
+  ctx.strokeStyle = "rgba(163,210,255,0.2)"; drawRounded(W/2-145,94,290,48,16); ctx.stroke();
+  ctx.fillStyle = "#f0f8ff"; ctx.font = "800 14px system-ui"; ctx.textAlign = "center";
+  ctx.fillText("УР. "+S.level+"   •   "+S.coins+" ◈   •   "+(S.user?.rating||0)+" RP",W/2,124);
+
+  if (S.state === "ready") {
+    ctx.fillStyle = "rgba(2,7,17,0.76)"; ctx.fillRect(0,0,W,H);
+    const card = ctx.createLinearGradient(0,H/2-155,0,H/2+155);
+    card.addColorStop(0,"rgba(29,67,105,0.98)"); card.addColorStop(1,"rgba(9,24,45,0.99)");
+    ctx.fillStyle = card; drawRounded(44,H/2-155,W-88,310,30); ctx.fill();
+    ctx.strokeStyle = "rgba(105,211,255,0.55)"; ctx.lineWidth = 2; drawRounded(44,H/2-155,W-88,310,30); ctx.stroke();
+    ctx.fillStyle = "#fff"; ctx.font = "900 48px system-ui"; ctx.fillText("CROWD GATES",W/2,H/2-70);
+    ctx.fillStyle = "#9ce8ff"; ctx.font = "800 24px system-ui"; ctx.fillText("СОБЕРИ СВОЮ АРМИЮ",W/2,H/2-18);
+    ctx.fillStyle = "#dceaf8"; ctx.font = "21px system-ui"; ctx.fillText("Зажми экран и веди пушкой в стороны",W/2,H/2+35);
+    ctx.fillStyle = "#087eae"; drawRounded(125,H/2+76,W-250,60,18); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.font = "900 22px system-ui"; ctx.fillText("КОСНИСЬ, ЧТОБЫ НАЧАТЬ",W/2,H/2+115);
+  }
+
+  if (S.state === "win" || S.state === "lose") {
+    ctx.fillStyle = "rgba(2,7,17,0.84)"; ctx.fillRect(0,0,W,H);
+    const won = S.state === "win";
+    ctx.fillStyle = won ? "rgba(13,72,83,0.99)" : "rgba(82,25,46,0.99)";
+    drawRounded(34,H/2-235,W-68,470,28); ctx.fill();
+    ctx.strokeStyle = won ? "rgba(88,240,206,0.72)" : "rgba(255,111,135,0.72)";
+    ctx.lineWidth = 2; drawRounded(34,H/2-235,W-68,470,28); ctx.stroke();
+    ctx.fillStyle = "#fff"; ctx.font = "900 43px system-ui"; ctx.fillText(won ? "ПОБЕДА!" : "ПОРАЖЕНИЕ",W/2,H/2-177);
+    ctx.fillStyle = "#a9f5df"; ctx.font = "800 23px system-ui"; ctx.fillText("+"+S.reward+" МОНЕТ   •   +"+S.ratingGain+" РЕЙТИНГ",W/2,H/2-135);
+    ctx.fillStyle = "#fff"; ctx.font = "800 22px system-ui"; ctx.fillText("ВЫБЕРИ УЛУЧШЕНИЕ",W/2,H/2-86);
+    const cards = [
+      ["БОЛЬШЕ БОЙЦОВ","+3 к стартовой толпе",70,H/2-60],
+      ["БЫСТРЕЕ ОГОНЬ","−8 мс между выстрелами",370,H/2-60],
+      ["КРЕПЧЕ ПУШКА","+20 к здоровью",70,H/2+28],
+      ["СИЛЬНЕЕ БОЙЦЫ","+0.35 к скорости",370,H/2+28]
+    ];
+    for (const [title,desc,x,y] of cards) {
+      ctx.fillStyle = "rgba(255,255,255,0.12)"; drawRounded(x,y,280,72,14); ctx.fill();
+      ctx.strokeStyle = "rgba(190,230,255,0.34)"; drawRounded(x,y,280,72,14); ctx.stroke();
+      ctx.fillStyle = "#fff"; ctx.font = "800 17px system-ui"; ctx.fillText(title,x+140,y+27);
+      ctx.fillStyle = "#bdd9e9"; ctx.font = "14px system-ui"; ctx.fillText(desc,x+140,y+51);
+    }
+    ctx.fillStyle = "#e2eff8"; ctx.font = "17px system-ui"; ctx.fillText("Коснись карточки для покупки • вне карточек — дальше",W/2,H/2+144);
   }
 }
-
 function loop(t) {
   const dt = Math.min(50, t - S.lastT);
   S.lastT = t;
@@ -412,7 +510,30 @@ function setCannon(e) {
 canvas.addEventListener(
   "pointerdown",
   (e) => {
-    if (S.state === "ready") {
+    if (S.state === "win" || S.state === "lose") {
+      const x = ((e.clientX - canvas.getBoundingClientRect().left) / canvas.getBoundingClientRect().width) * W;
+      const y = ((e.clientY - canvas.getBoundingClientRect().top) / canvas.getBoundingClientRect().height) * H;
+      const choices = [
+        { key: "crowd", x: 70, y: H/2 - 112 },
+        { key: "speed", x: 370, y: H/2 - 112 },
+        { key: "cannon", x: 70, y: H/2 - 24 },
+        { key: "damage", x: 370, y: H/2 - 24 }
+      ];
+      const chosen = choices.find(c => x >= c.x && x <= c.x + 280 && y >= c.y && y <= c.y + 72);
+      const nextLevel = S.state === "win" ? S.level + 1 : S.level;
+      if (chosen) {
+        api("/api/upgrade", { choice: chosen.key }).then(r => {
+          S.user = r.user; S.coins = r.user.coins;
+          reset(nextLevel, S.user.start_count || 15);
+        }).catch(err => {
+          console.warn("Upgrade:", err);
+          reset(nextLevel, S.user?.start_count || 15);
+        });
+      } else {
+        reset(nextLevel, S.user?.start_count || 15);
+      }
+      if (!chosen) S.state = "ready";
+    } else if (S.state === "ready") {
       S.state = "playing";
       S.dragging = true;
     } else if (S.state === "win") {
