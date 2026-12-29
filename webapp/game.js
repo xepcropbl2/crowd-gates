@@ -182,7 +182,7 @@ function spawnRed(level) {
       team: "red",
       kind,
       hp: kind === "tank" ? 2 : 1,
-      speed: kind === "runner" ? speed * 1.35 : kind === "tank" ? speed * 0.75 : speed,
+      speed: kind === "runner" ? Math.min(4.5, speed * 1.2) : kind === "tank" ? speed * 0.75 : speed,
     });
   }
 }
