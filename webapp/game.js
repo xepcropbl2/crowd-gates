@@ -16,7 +16,7 @@ canvas.width = W * DPR;
 canvas.height = H * DPR;
 ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
 
-const MAX_ACTIVE_UNITS = 460;
+const MAX_ACTIVE_UNITS = 180;
 const S = {
   state: "loading", user: null, level: 1, rating: 0,
   cannonX: W / 2, crowd: 18, reserve: 18, mobs: [], gates: [],
@@ -34,7 +34,7 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const rand = (a, b) => a + Math.random() * (b - a);
 function fireDelayFor(level) {
   const rank=Math.max(0,(Number(level)||1)-1);
-  return Math.max(62,138/Math.pow(1.15,rank));
+  return Math.max(48,220/Math.pow(1.12,rank));
 }
 
 async function api(path, body) {
@@ -164,8 +164,8 @@ function spawnBlue(x) {
     damage:power*(kind==="heavy"?1.55:kind==="marksman"?.8:1),
     shield:elite==="aegis"?1:0,
     range:kind==="marksman"?142:0,nextShot:0,
-    radius:kind==="heavy"?18:kind==="marksman"?13:15,
-    mass:kind==="heavy"?2.25:kind==="marksman"?.82:1,
+    radius:kind==="heavy"?23:kind==="marksman"?17:19,
+    mass:kind==="heavy"?2.8:kind==="marksman"?1.05:1.25,
     vx:rand(-.35,.35),vy:0,contactCooldown:0,
     passed:new Set(),phase:rand(0,6)
   };
@@ -174,11 +174,11 @@ function spawnBlue(x) {
 function spawnRed() {
   const alive = S.mobs.reduce((n,m)=>n+(m.team==="red"&&!m.dead?1:0),0);
   // Enemy assaults arrive as real waves, not tiny groups.
-  const count = Math.min(28,8+Math.floor((S.level-1)*1.05));
+  const count = Math.min(12,4+Math.floor((S.level-1)*0.45));
   const scale = 1 + Math.min(1.8,(S.level-1)*0.115);
   const damageScale = 1 + Math.min(1.5,(S.level-1)*0.085);
   const speed = Math.min(5.2,2.25+S.level*.075);
-  for(let i=0;i<count && alive+i<120 && S.mobs.length<MAX_ACTIVE_UNITS;i++){
+  for(let i=0;i<count && alive+i<60 && S.mobs.length<MAX_ACTIVE_UNITS;i++){
     const r=Math.random(), kind=r<.2?"tank":r<.55?"runner":"soldier";
     S.mobs.push({
       x:rand(45,W-45),y:rand(138,168),prevY:150,team:"red",kind,
@@ -186,8 +186,8 @@ function spawnRed() {
       maxHp:Math.ceil((kind==="tank"?4:kind==="runner"?2:1)*scale),
       damage:(kind==="tank"?2.2:kind==="runner"?1.35:1)*damageScale,
       speed:kind==="runner"?speed*1.3:kind==="tank"?speed*.72:speed,
-      radius:kind==="tank"?20:kind==="runner"?12:15,
-      mass:kind==="tank"?2.8:kind==="runner"?.72:1,
+      radius:kind==="tank"?25:kind==="runner"?16:19,
+      mass:kind==="tank"?3.5:kind==="runner"?.95:1.25,
       vx:rand(-.28,.28),vy:0,contactCooldown:0,
       phase:rand(0,6)
     });
@@ -243,7 +243,7 @@ function unitMass(m){
 }
 function solveUnitCollisions(k){
   // Spatial hashing keeps collision work close to linear even with several hundred units.
-  const cell=48;
+  const cell=64;
   for(let pass=0;pass<2;pass++){
     const grid=new Map();
     for(let i=0;i<S.mobs.length;i++){
@@ -322,7 +322,7 @@ function update(dt) {
     b.flash=Math.max(0,b.flash-dt);
     if(b.timer<=0){S.boss=null;S.bossPhase=false;S.mobs=[];completeStage(true);return;}
   }
-  const waveDelay=Math.max(820,1650-S.level*34);
+  const waveDelay=Math.max(1450,2400-S.level*55);
   if(!S.bossPhase&&now-S.lastWave>=waveDelay){S.lastWave=now;spawnRed();}
 
   const born=[];
@@ -357,7 +357,7 @@ function update(dt) {
           } else if(g.type==="speed") {
             m.speed*=1.18; m.buff="СКОРОСТЬ";
           } else if(g.type==="size") {
-            m.radius=Math.min(27,unitRadius(m)*1.24); m.mass=Math.min(4.5,unitMass(m)*1.35);
+            m.radius=Math.min(34,unitRadius(m)*1.24); m.mass=Math.min(5.5,unitMass(m)*1.35);
             m.hp+=1; m.maxHp+=1; m.buff="РОСТ";
           }
         }
@@ -507,7 +507,7 @@ function drawUnit(m,t) {
   const blue=m.team==="blue", color=blue?(m.kind==="heavy"?"#ffcf72":m.kind==="marksman"?"#b99aff":"#48d9ff"):m.kind==="tank"?"#ffb35d":m.kind==="runner"?"#ff6a9c":"#ff6679";
   const bob=Math.sin(m.phase)*3;
   ctx.save();ctx.translate(m.x,m.y+bob);
-  const scale=clamp(unitRadius(m)/15,.78,1.8);ctx.scale(scale,scale);
+  const scale=clamp(unitRadius(m)/15,.9,2.1);ctx.scale(scale,scale);
   ctx.fillStyle=blue?"rgba(51,195,255,.18)":"rgba(255,80,113,.18)";
   ctx.beginPath();ctx.ellipse(0,13,16,8,0,0,Math.PI*2);ctx.fill();
   ctx.fillStyle=blue?"#a8f3ff":"#ffd0d0";ctx.beginPath();
@@ -627,7 +627,7 @@ function drawOverlay() {
     const damageLevel=Math.max(1,S.user?.damage||1);
     const damageNow=1+(damageLevel-1)*.25;
     const cards=[
-      {key:"speed",x:62,y:650,title:"СКОРОСТЬ ОГНЯ",desc:`В секунду: ${fireNow.toFixed(1)} → ${fireNext.toFixed(1)} выстр.`},
+      {key:"speed",x:62,y:650,title:"СКОРОСТЬ ОГНЯ",desc:`Выстр./сек: ${fireNow.toFixed(1)} → ${fireNext.toFixed(1)}`},
       {key:"cannon",x:370,y:650,title:"БРОНЯ БАЗЫ",desc:`Прочность: ${cannonNow} → ${cannonNow+400} HP`},
       {key:"damage",x:216,y:762,title:"УРОН БОЙЦОВ",desc:`Множитель: ×${damageNow.toFixed(2)} → ×${(damageNow+.25).toFixed(2)}`}
     ];
