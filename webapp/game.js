@@ -131,7 +131,7 @@ function reset(level) {
   S.elapsed = 0; S.lastShot = 0; S.lastWave = 0; S.kills = 0;
   S.spawnIndex = 0; S.nextRangedAt = 0; S.nextGateAt = 6200; S.nextGateRow = 3;
   S.boss=null; S.bossSpawned=false; S.bossDefeated=false; S.bossPhase=false;
-  S.bossEligible=S.level>=2 && Math.random()<0.25;
+  S.bossEligible=S.level===2 || (S.level>2 && Math.random()<0.25);
   S.baseMaxHP = 520 + S.level * 55; S.baseHP = S.baseMaxHP;
   S.cannonMaxHP = 220 + Math.max(0,((S.user?.cannon_hp || 1)-1)*20);
   S.cannonHP = S.cannonMaxHP;
@@ -567,12 +567,35 @@ function drawOverlay() {
     for(const b of bonuses){panel(82,b.y,556,100,18,"rgba(255,255,255,.09)","rgba(151,215,245,.38)");text(b.title,360,b.y+34,19,"#fff",900);text(b.desc,360,b.y+68,14,"#c5dce9",650);}
     text("НАГРАДА ЗА ЭТАП БУДЕТ НА СЛЕДУЮЩЕМ ЭКРАНЕ",360,900,13,"#b5d3df",700);
   }
-  if(S.state==="win"||S.state==="lose"){
+  if(S.state==="lose"){
+    ctx.fillStyle="rgba(2,8,16,.84)";ctx.fillRect(0,0,W,H);
+    panel(34,300,652,700,30,"rgba(48,22,42,.99)","rgba(255,113,143,.72)");
+    text("ПОРАЖЕНИЕ",360,370,43,"#fff",950);
+    text("ЭТАП "+S.level+" · ОБОРОНА НЕ УДЕРЖАЛАСЬ",360,420,16,"#ffc0cd",800);
+    text("ТВОЯ СТАТИСТИКА",360,475,19,"#fff",900);
+    const stats=[
+      {x:62,y:520,label:"ЭТАПОВ ПРОЙДЕНО",value:S.user?.wins||0},
+      {x:370,y:520,label:"ЛИЧНЫЙ РЕКОРД",value:(S.user?.best_level||1)+" этап."},
+      {x:62,y:640,label:"БОССОВ ПОБЕЖДЕНО",value:S.user?.bosses_defeated||0},
+      {x:370,y:640,label:"УБИЙСТВ ВСЕГО",value:S.user?.total_kills||0},
+      {x:62,y:760,label:"ЗАБЕГОВ",value:S.user?.total_runs||0},
+      {x:370,y:760,label:"ПОРАЖЕНИЙ",value:S.user?.losses||0}
+    ];
+    for(const s of stats){
+      panel(s.x,s.y,288,92,16,"rgba(255,255,255,.08)","rgba(200,232,245,.24)");
+      text(s.label,s.x+144,s.y+29,13,"#c6dce8",800);
+      text(String(s.value),s.x+144,s.y+65,25,"#fff",950);
+    }
+    const hint=S.finishPending?"СОХРАНЯЕМ РЕЗУЛЬТАТ...":S.finishError||"Новый забег начнётся с первого этапа";
+    text(hint,360,895,14,"#e0edf4",700);
+    panel(112,920,496,66,18,"#087e9d","#4fe6ff");
+    text("НАЧАТЬ ЗАНОВО",360,953,21,"#fff",900);
+  }
+  if(S.state==="win"){
     ctx.fillStyle="rgba(2,8,16,.78)";ctx.fillRect(0,0,W,H);
-    const win=S.state==="win";
-    panel(34,340,652,660,30,win?"rgba(9,53,57,.98)":"rgba(61,23,42,.98)",win?"rgba(93,245,206,.7)":"rgba(255,113,143,.7)");
-    text(win?"ПОБЕДА!":"ПОРАЖЕНИЕ",360,405,43,"#fff",950);
-    text(win?"КРЕПОСТЬ ПАЛА":"ОБОРОНА НЕ УДЕРЖАЛАСЬ",360,457,17,win?"#a8f5de":"#ffc0cd",800);
+    panel(34,340,652,660,30,"rgba(9,53,57,.98)","rgba(93,245,206,.7)");
+    text("ПОБЕДА!",360,405,43,"#fff",950);
+    text("КРЕПОСТЬ ПАЛА",360,457,17,"#a8f5de",800);
     text("+"+S.reward+" МОНЕТ",360,512,22,"#ffe09b",900);
     text("ЛУЧШИЙ РЕЗУЛЬТАТ: "+Math.max(S.user?.best_level||1,S.level)+" ЭТАПОВ",360,540,14,"#b9e8f4",800);
     text("УСИЛЬ ОБОРОНУ ПЕРЕД СЛЕДУЮЩИМ ЭТАПОМ",360,585,15,"#fff",900);
@@ -686,27 +709,34 @@ canvas.addEventListener("pointerdown",async e=>{
     if(choice)chooseBossBonus(choice.type);
     return;
   }
-  if(S.state==="win"||S.state==="lose"){
+  if(S.state==="lose"){
+    if(S.finishPending) return;
+    if(p.x>=90&&p.x<=630&&p.y>=910&&p.y<=995){
+      if(S.finishError){await finish(false);if(S.finishError)return;}
+      clearPausedGame();reset(1);S.state="ready";startRun();
+    }
+    return;
+  }
+  if(S.state==="win"){
     if(S.finishPending||S.upgradeBusy) return;
-    if(p.y>=950&&p.y<=1000){S.state="menu";S.dragging=false;if(S.state==="lose")clearPausedGame();return;}
-    if(S.finishError){finish(S.state==="win");return;}
+    if(p.y>=950&&p.y<=1000){S.state="menu";S.dragging=false;return;}
+    if(S.finishError){finish(true);return;}
     const cards=[
       {key:"speed",x:62,y:650},{key:"cannon",x:370,y:650},
       {key:"damage",x:216,y:762}
     ];
     const chosen=cards.find(c=>hit(p.x,p.y,c));
-    const nextLevel=S.state==="win"?S.level+1:1;
     if(chosen){
       S.upgradeBusy=true;S.upgradeError="";
       try{
         const r=await api("/api/upgrade",{choice:chosen.key});
         S.user=r.user;S.coins=r.user.coins;S.rating=r.user.rating||0;
-        clearPausedGame();reset(nextLevel);S.state="ready";startRun();
+        clearPausedGame();reset(S.level+1);S.state="ready";startRun();
       }catch(err){
         S.upgradeError=err.message==="not enough coins"?"Не хватает монет":"Не удалось купить улучшение";
       }finally{S.upgradeBusy=false;}
     }else{
-      clearPausedGame();reset(nextLevel);S.state="ready";startRun();
+      clearPausedGame();reset(S.level+1);S.state="ready";startRun();
     }
   }
 },{passive:false});
