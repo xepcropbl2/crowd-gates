@@ -50,6 +50,23 @@ async def prevent_stale_webapp_cache(request: Request, call_next):
         response.headers["Pragma"] = "no-cache"
         response.headers["Expires"] = "0"
     return response
+
+@app.middleware("http")
+async def log_run_api_requests(request: Request, call_next):
+    if request.url.path not in {"/api/run/start", "/api/run/finish"}:
+        return await call_next(request)
+    started = time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception:
+        logger.exception("Run API crashed: method=%s path=%s", request.method, request.url.path)
+        raise
+    elapsed_ms = round((time.perf_counter() - started) * 1000)
+    logger.info(
+        "Run API request: method=%s path=%s status=%s elapsed_ms=%s",
+        request.method, request.url.path, response.status_code, elapsed_ms,
+    )
+    return response
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
