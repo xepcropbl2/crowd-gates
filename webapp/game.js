@@ -385,8 +385,7 @@ function update(dt) {
     m.x+=(m.vx||0)*k;m.y+=(m.vy||0)*k;
     const drag=Math.pow(.84,k);m.vx=(m.vx||0)*drag;m.vy=(m.vy||0)*drag;
     if(m.team==="blue"){
-      // Keep normal lane movement during boss combat. Units still cross and activate gates;
-      // the boss is damaged when they naturally pass close to it.
+      // During boss combat, troops naturally converge on the boss from their chosen spawn positions.
       m.y-=m.speed*k;
       if(S.bossPhase&&S.boss)m.x+=(S.boss.x-m.x)*(1-Math.pow(.9965,k));
       for(const g of S.gates){
@@ -417,7 +416,7 @@ function update(dt) {
       if(m.y<145){
         m.dead=true;
         if(S.bossPhase&&S.boss){
-          // Units keep their lane and gate path, then contribute to the boss assault at the top.
+          // Troops that cross the enemy line damage the fortress or contribute to the boss assault.
           S.boss.hp-=Math.max(.7,m.damage||1)*.48;
           S.boss.flash=100;
           particle(m.x,150,"#ffd36e",3,1.8);
@@ -710,8 +709,9 @@ function drawOverlay() {
       {key:"damage",x:216,y:762,title:"УРОН БОЙЦОВ",desc:`Множитель: ×${damageNow.toFixed(2)} → ×${(damageNow+.25).toFixed(2)}`}
     ];
     for(const c of cards){
-      panel(c.x,c.y,288,94,17,"rgba(255,255,255,.09)","rgba(200,232,245,.25)");
-      text(c.title,c.x+144,c.y+27,15,"#fff",900);
+      const chosen=S.selectedUpgrade===c.key;
+      panel(c.x,c.y,288,94,17,chosen?"rgba(18,103,116,.42)":"rgba(255,255,255,.09)",chosen?"#4fe6ff":"rgba(200,232,245,.25)");
+      text(c.title,c.x+144,c.y+27,15,chosen?"#8ff5ff":"#fff",900);
       text(c.desc,c.x+144,c.y+57,12,"#c0d9e5",650);
     }
     const hint=S.finishPending?"СОХРАНЯЕМ РЕЗУЛЬТАТ...":S.finishError||S.upgradeError||"Выбери усиление и нажми «ПРОДОЛЖИТЬ»";
