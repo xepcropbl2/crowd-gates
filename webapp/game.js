@@ -535,7 +535,7 @@ function draw() {
     ctx.fillStyle = S.finishError ? "#ffb2bd" : "#e2eff8";
     ctx.font = "17px system-ui";
     const resultHint = S.finishPending ? "СОХРАНЯЕМ РЕЗУЛЬТАТ..." :
-      S.finishError ? "Результат не сохранён. Проверь соединение." :
+      S.finishError ? "Результат не сохранён. Коснись для повтора." :
       S.upgradeBusy ? "ПОКУПАЕМ УЛУЧШЕНИЕ..." :
       S.upgradeError ? S.upgradeError : "Коснись улучшения • вне карточек — дальше";
     ctx.fillText(resultHint,W/2,H/2+144);
@@ -580,6 +580,13 @@ canvas.addEventListener(
 
     if (S.state === "win" || S.state === "lose") {
       if (S.finishPending || S.upgradeBusy) {
+        e.preventDefault();
+        return;
+      }
+      if (S.finishError) {
+        S.finishSubmitted = false;
+        S.finishError = false;
+        finish(S.state === "win");
         e.preventDefault();
         return;
       }
