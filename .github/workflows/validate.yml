@@ -10,6 +10,7 @@ on:
       - gameplay-density-fix
       - gate-one-pass-fix
       - continuous-tactical-gates
+      - gate-upgrade-balance
   pull_request:
     branches:
       - main
