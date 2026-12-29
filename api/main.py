@@ -162,6 +162,8 @@ async def db_init():
             await db.execute("ALTER TABLE run_sessions ADD COLUMN upgrade_choice TEXT")
         if "boss_reward_choice" not in session_columns:
             await db.execute("ALTER TABLE run_sessions ADD COLUMN boss_reward_choice TEXT")
+        if "coin_reward" not in session_columns:
+            await db.execute("ALTER TABLE run_sessions ADD COLUMN coin_reward INTEGER DEFAULT 0")
         cur = await db.execute("PRAGMA table_info(users)")
         columns = {row[1] for row in await cur.fetchall()}
         for name, definition in [
@@ -179,6 +181,8 @@ async def db_init():
             ("bosses_defeated", "INTEGER DEFAULT 0"),
             ("boss_buff_type", "TEXT"),
             ("boss_buff_until_level", "INTEGER DEFAULT 0"),
+            ("selected_cannon", "TEXT DEFAULT 'standard'"),
+            ("owned_cannons", "TEXT DEFAULT '[\"standard\"]'"),
             ("registered_at", "TEXT"),
         ]:
             if name not in columns:
@@ -200,7 +204,6 @@ async def db_init():
                 best_level=MAX(best_level, COALESCE((SELECT MAX(level) FROM runs WHERE runs.telegram_id=users.telegram_id),1)),
                 registered_at=COALESCE(registered_at,CURRENT_TIMESTAMP)
         """)
-        await db.execute("UPDATE users SET coins=0")
         await db.commit()
 
 
@@ -581,7 +584,7 @@ async def run_finish(payload: dict, u: dict = Depends(verify)):
                 await db.execute(f"UPDATE users SET {column}={column}+? WHERE telegram_id=?", (increment, u["id"]))
                 await db.execute("UPDATE run_sessions SET upgrade_choice=? WHERE run_id=?", (choice, run_id))
             await db.commit()
-            return {"reward": int(session["reward"]), "rating_gain": int(session["rating_gain"]), "user": await get_user(u["id"])}
+            return {"reward": int(session["reward"]), "rating_gain": int(session["rating_gain"]), "coin_reward": int(session["coin_reward"] or 0), "user": await get_user(u["id"])}
         if session["status"] != "active":
             await db.rollback()
             logger.warning("Run finish rejected: reason=session_not_active run_id=%s status=%s", run_id[:12], session["status"])
@@ -605,13 +608,15 @@ async def run_finish(payload: dict, u: dict = Depends(verify)):
             won=payload["win"],
             boss_defeated=boss_defeated,
         )
+        coin_reward = ((15 + min(20, level // 3) + min(30, kills // 8) + (75 + min(75, level * 2) if boss_defeated else 0))
+                       if payload["win"] else min(20, kills // 10))
         await db.execute(
-            "UPDATE run_sessions SET status='finished', finished_at=?, reward=?, rating_gain=?, upgrade_choice=?, boss_reward_choice=? "
+            "UPDATE run_sessions SET status='finished', finished_at=?, reward=?, rating_gain=?, upgrade_choice=?, boss_reward_choice=?, coin_reward=? "
             "WHERE run_id=? AND status='active'",
-            (now, reward, rating_gain, choice, boss_choice, run_id),
+            (now, reward, rating_gain, choice, boss_choice, coin_reward, run_id),
         )
-        await db.execute("UPDATE users SET coins=0 WHERE telegram_id=?", (u["id"],))
         if payload["win"]:
+            await db.execute("UPDATE users SET coins=coins+? WHERE telegram_id=?", (coin_reward, u["id"]))
             await db.execute(
                 "UPDATE users SET level=level+1, wins=wins+1, total_runs=total_runs+1, "
                 "total_kills=total_kills+?, rating=rating+?, best_level=MAX(best_level,?), "
@@ -638,7 +643,54 @@ async def run_finish(payload: dict, u: dict = Depends(verify)):
         await db.commit()
 
     logger.info("Run finish saved: run_id=%s win=%s kills=%s reward=%s rating_gain=%s", run_id[:12], payload["win"], kills, reward, rating_gain)
-    return {"reward": reward, "rating_gain": rating_gain, "user": await get_user(u["id"])}
+    return {"reward": reward, "rating_gain": rating_gain, "coin_reward": coin_reward, "user": await get_user(u["id"])}
+
+
+CANNON_CATALOG = {
+    "standard": {"name": "Стандартная", "price": 0, "damage": 1.0, "fire_rate": 1.0, "armor": 1.0, "description": "Сбалансированная пушка"},
+    "assault": {"name": "Штурмовая", "price": 350, "damage": 1.20, "fire_rate": 1.08, "armor": 1.0, "description": "+20% урона, +8% скорострельности"},
+    "rapid": {"name": "Скорострельная", "price": 500, "damage": 1.0, "fire_rate": 1.28, "armor": 0.95, "description": "+28% скорострельности"},
+    "siege": {"name": "Осадная", "price": 900, "damage": 1.45, "fire_rate": 0.88, "armor": 1.15, "description": "+45% урона, +15% брони"},
+    "bastion": {"name": "Бастион", "price": 1200, "damage": 1.15, "fire_rate": 1.0, "armor": 1.55, "description": "+55% брони, +15% урона"},
+}
+
+
+@app.get("/api/shop")
+async def shop(u: dict = Depends(verify)):
+    user = await get_user(u["id"], u.get("username"))
+    owned = json.loads(user.get("owned_cannons") or '["standard"]')
+    return {"coins": int(user.get("coins") or 0), "selected": user.get("selected_cannon") or "standard",
+            "owned": owned, "cannons": CANNON_CATALOG}
+
+
+@app.post("/api/shop/select")
+async def shop_select(payload: dict, u: dict = Depends(verify)):
+    cannon_id = payload.get("cannon_id")
+    if cannon_id not in CANNON_CATALOG:
+        raise HTTPException(400, "unknown cannon")
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        await db.execute("BEGIN IMMEDIATE")
+        cur = await db.execute("SELECT coins,owned_cannons FROM users WHERE telegram_id=?", (u["id"],))
+        row = await cur.fetchone()
+        if not row:
+            await db.rollback()
+            raise HTTPException(404, "player not found")
+        owned = json.loads(row["owned_cannons"] or '["standard"]')
+        item = CANNON_CATALOG[cannon_id]
+        if cannon_id not in owned:
+            price = int(item["price"])
+            if int(row["coins"] or 0) < price:
+                await db.rollback()
+                raise HTTPException(400, "not enough coins")
+            owned.append(cannon_id)
+            await db.execute("UPDATE users SET coins=coins-?,owned_cannons=?,selected_cannon=? WHERE telegram_id=?",
+                             (price, json.dumps(owned), cannon_id, u["id"]))
+        else:
+            await db.execute("UPDATE users SET selected_cannon=? WHERE telegram_id=?", (cannon_id, u["id"]))
+        await db.commit()
+    return {"user": await get_user(u["id"])}
+
 
 @app.get("/api/leaderboard")
 async def leaderboard():
