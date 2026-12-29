@@ -496,7 +496,8 @@ async def run_finish(payload: dict, u: dict = Depends(verify)):
 
         level = int(session["level"])
         survived = max(0, min(3600, int(duration)))
-        reward = min(200, 5 + level * (12 if payload["win"] else 3) + kills // 3 + survived // 20)
+        boss_bonus = min(120, 35 + level * 5) if payload.get("boss_defeated") is True else 0
+        reward = min(320, 5 + level * (12 if payload["win"] else 3) + kills // 3 + survived // 20 + boss_bonus)
         rating_gain = (
             level * 20 + kills * 3 + survived // 2
             if payload["win"] else kills + survived // 4
