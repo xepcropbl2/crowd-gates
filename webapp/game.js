@@ -199,8 +199,13 @@ function update(dt) {
     spawnRed(S.level);
   }
 
+  // Новые персонажи добавляем после обхода: иначе они могут обновиться дважды за кадр.
+  const spawnedThisFrame = [];
+  const mobsAtFrameStart = S.mobs.length;
+
   // Движение мобов и ворот
-  for (const m of S.mobs) {
+  for (let mobIndex = 0; mobIndex < mobsAtFrameStart; mobIndex++) {
+    const m = S.mobs[mobIndex];
     if (m.dead) continue;
 
     if (m.team === "blue") {
@@ -217,18 +222,18 @@ function update(dt) {
         ) {
           m.passed.add(g.id);
           if (g.type === "x2") {
-            S.mobs.push({
+            spawnedThisFrame.push({
               ...m,
               x: Math.max(20, Math.min(W - 20, m.x + 18)),
               passed: new Set(m.passed),
             });
           } else if (g.type === "x3") {
-            S.mobs.push({
+            spawnedThisFrame.push({
               ...m,
               x: Math.max(20, Math.min(W - 20, m.x - 18)),
               passed: new Set(m.passed),
             });
-            S.mobs.push({
+            spawnedThisFrame.push({
               ...m,
               x: Math.max(20, Math.min(W - 20, m.x + 18)),
               passed: new Set(m.passed),
@@ -257,6 +262,12 @@ function update(dt) {
         if (S.playerHP <= 0) return lose("Пушка уничтожена!");
       }
     }
+  }
+
+  // Применяем размножение после обновления исходной толпы.
+  if (spawnedThisFrame.length) {
+    const room = Math.max(0, 600 - S.mobs.length);
+    S.mobs.push(...spawnedThisFrame.slice(0, room));
   }
 
   // Столкновения синих и красных
