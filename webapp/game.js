@@ -22,7 +22,7 @@ const S = {
   particles: [], stars: [], elapsed: 0, lastShot: 0, lastWave: 0,
   baseHP: 520, baseMaxHP: 520, cannonHP: 220, cannonMaxHP: 220,
   kills: 0, reward: 0, ratingGain: 0, runId: null,
-  dragging: false, runStarting: false, finishPending: false,
+  dragging: false, runStarting: false, finishPending: false, menuSelection: 0,
   finishError: "", upgradeBusy: false, upgradeError: "",
   nextGateId: 1, lastFrame: performance.now(), shake: 0,
   toast: "", toastUntil: 0
@@ -82,8 +82,8 @@ function bar(x,y,w,h,p,color) {
   ctx.save(); rounded(x,y,w,h,h/2); ctx.fillStyle = "rgba(255,255,255,.12)"; ctx.fill();
   rounded(x,y,w*clamp(p,0,1),h,h/2); ctx.fillStyle = color; ctx.fill(); ctx.restore();
 }
-function makeGate(x,y,type) {
-  return { id:S.nextGateId++, x,y,w:190,h:72,type:type || gateType(), count:0, pulse:rand(0,6.28) };
+function makeGate(x,y,type,extra={}) {
+  return { id:S.nextGateId++, x,y,w:extra.w||170,h:72,type:type || gateType(), count:0, pulse:rand(0,6.28), ...extra };
 }
 function gateType() {
   const r = Math.random();
@@ -93,17 +93,23 @@ function gateType() {
   return "div2";
 }
 function makeGates() {
-  // Every row offers a rewarding lane and a risky lane. The safe lane alternates,
-  // leaving enough distance to switch after collecting a multiplier.
   const result = [];
-  [350,590,830,1070].forEach((y,index) => {
-    const left = makeGate(235,y), right = makeGate(485,y);
-    const rewardOnLeft = (index + S.level) % 2 === 0;
-    const reward = S.level >= 4 && Math.random() < .42 ? "x3" : "x2";
-    (rewardOnLeft ? left : right).type = reward;
-    (rewardOnLeft ? right : left).type = "div2";
+  [390,650,910,1170].forEach((y,index) => {
+    const leftX=rand(185,270), rightX=rand(450,535);
+    const left=makeGate(leftX,y), right=makeGate(rightX,y);
+    const rewardOnLeft=(index+S.level)%2===0;
+    const reward=S.level>=4 && Math.random()<.38 ? "x3" : "x2";
+    (rewardOnLeft?left:right).type=reward;
+    (rewardOnLeft?right:left).type="div2";
     result.push(left,right);
   });
+  // Rare moving bonus gate: it crosses the arena, so the player must track it.
+  if(Math.random()<.38) {
+    const y=[520,780,1040][Math.floor(Math.random()*3)];
+    result.push(makeGate(360,y,Math.random()<.72?"x5":"x10",{
+      w:148,moving:true,baseX:360,amplitude:190,moveRate:rand(.00075,.00115),phase:rand(0,6.28)
+    }));
+  }
   return result;
 }
 function reset(level) {
@@ -117,7 +123,7 @@ function reset(level) {
   S.crowd = 0; S.reward = 0; S.ratingGain = 0;
   S.runId = null; S.runStarting = false; S.finishPending = false;
   S.finishError = ""; S.upgradeBusy = false; S.upgradeError = "";
-  S.dragging = false; S.shake = 0; S.state = "ready";
+  S.dragging = false; S.shake = 0; S.state = "menu";
 }
 function particle(x,y,color,n=8,power=3) {
   for (let i=0;i<n && S.particles.length<260;i++) {
@@ -144,7 +150,7 @@ async function startRun() {
     const r=await api("/api/run/start",{});
     S.runId=r.run_id; S.level=r.level||S.level; S.state="playing";
   } catch(e) {
-    S.state="ready"; S.toast="Не удалось начать раунд"; S.toastUntil=performance.now()+2400;
+    S.state="menu"; S.toast="Не удалось начать раунд"; S.toastUntil=performance.now()+2400;
     S.dragging=false; console.error(e);
   } finally { S.runStarting=false; }
 }
@@ -168,12 +174,17 @@ function endRun(win,reason="") {
 function update(dt) {
   const k=dt/16.667, now=S.elapsed;
   S.elapsed += S.state==="playing" ? dt : 0;
-  for(const g of S.gates) { g.prevY=g.y; g.y+=1.05*k; g.pulse+=.045*k; }
+  for(const g of S.gates) {
+    g.prevY=g.y; g.y+=1.05*k; g.pulse+=.045*k;
+    if(g.moving) g.x=g.baseX+Math.sin(S.elapsed*g.moveRate+g.phase)*g.amplitude;
+  }
   let top=H;
   for(const g of S.gates) top=Math.min(top,g.y);
   for(const g of S.gates) if(g.y>H+100) {
-    g.y=top-340-rand(0,70); top=g.y; g.x=Math.random()<.5?235:485;
-    g.type=gateType(); g.count=0; g.id=S.nextGateId++;
+    g.y=top-340-rand(0,70); top=g.y; g.x=rand(185,535);
+    g.type=g.moving?(Math.random()<.72?"x5":"x10"):gateType();
+    if(g.moving){g.baseX=360;g.phase=rand(0,6.28);g.moveRate=rand(.00075,.00115);}
+    g.count=0; g.id=S.nextGateId++;
   }
   for(const p of S.particles) { p.x+=p.vx*k; p.y+=p.vy*k; p.life-=k; p.vx*=.985; p.vy*=.985; }
   S.particles=S.particles.filter(p=>p.life>0);
@@ -198,10 +209,12 @@ function update(dt) {
         const before=m.prevY-g.prevY, after=m.y-g.y;
         if(before>0 && after<=0 && Math.abs(m.x-g.x)<g.w/2+12){
           m.passed.add(g.id); particle(m.x,g.y,g.type==="div2"?"#ff6882":"#54dcff",6,2.4);
-          if(g.type==="x2") born.push({...m,x:clamp(m.x+rand(-14,14),28,W-28),passed:new Set(m.passed)});
-          else if(g.type==="x3"){
-            born.push({...m,x:clamp(m.x-19,28,W-28),passed:new Set(m.passed)});
-            born.push({...m,x:clamp(m.x+19,28,W-28),passed:new Set(m.passed)});
+          if(g.type==="x2"||g.type==="x3"||g.type==="x5"||g.type==="x10"){
+            const extra=g.type==="x2"?1:g.type==="x3"?2:g.type==="x5"?4:9;
+            for(let n=0;n<extra;n++){
+              const spread=(n-(extra-1)/2)*7;
+              born.push({...m,x:clamp(m.x+spread+rand(-3,3),28,W-28),passed:new Set(m.passed)});
+            }
           } else { g.count++; if(g.count%2===0) m.dead=true; }
         }
       }
@@ -286,8 +299,8 @@ function drawGate(g,t) {
   rounded(-g.w/2,-36,g.w,72,17);ctx.fillStyle=grad;ctx.fill();
   ctx.shadowBlur=0;ctx.lineWidth=3;ctx.strokeStyle=color;ctx.stroke();
   rounded(-g.w/2+10,-25,g.w-20,7,4);ctx.fillStyle="rgba(255,255,255,.16)";ctx.fill();
-  text(g.type==="x2"?"× 2":g.type==="x3"?"× 3":"÷ 2",0,-1,35,"#fff",900);
-  text(g.type==="div2"?"РИСК":"УСИЛЕНИЕ",0,23,11,good?"#baf4ff":"#ffd0da",800);
+  text(g.type==="x2"?"× 2":g.type==="x3"?"× 3":g.type==="x5"?"× 5":g.type==="x10"?"× 10":"÷ 2",0,-1,35,"#fff",900);
+  text(g.type==="div2"?"РИСК":g.moving?"РЕДКИЙ БОНУС":"УСИЛЕНИЕ",0,23,11,good?"#baf4ff":"#ffd0da",800);
   ctx.restore();
 }
 function drawUnit(m,t) {
@@ -327,17 +340,33 @@ function drawHud() {
   text("◈ "+S.coins,112,298,19,"#ffd783",900);
   text("РЕЙТИНГ  "+S.rating,360,298,16,"#bfeeff",800);
   text("УБИЙСТВА  "+S.kills,600,298,16,"#ff9aaa",800);
+  if(S.state==="playing") {
+    panel(612,42,76,54,14,"rgba(7,19,34,.9)","rgba(123,209,235,.35)");
+    text("Ⅱ",650,69,27,"#fff",900);
+  }
 }
 function drawOverlay() {
-  if(S.state==="ready"||S.state==="loading"){
+  if(S.state==="menu"||S.state==="loading"){
     ctx.fillStyle="rgba(2,9,17,.67)";ctx.fillRect(0,0,W,H);
-    panel(42,430,636,390,30,"rgba(8,28,47,.97)","rgba(85,221,244,.55)");
-    text("CROWD",360,500,28,"#75eaff",900);
-    text("GATES",360,554,66,"#fff",950);
-    text("СОБЕРИ АРМИЮ. ПРОРВИСЬ К КРЕПОСТИ.",360,616,17,"#c6e8f1",800);
-    panel(92,670,536,84,20,"#087e9d","#4fe6ff");
-    text(S.state==="loading"?"ПОДКЛЮЧАЕМСЯ...":S.runStarting?"ЗАПУСК РАУНДА...":"ЗАЖМИ И ВЕДИ ПАЛЬЦЕМ",360,712,21,"#fff",900);
-    text("Удерживай экран, чтобы выпускать бойцов",360,780,16,"#b5d3df",600);
+    panel(42,360,636,560,30,"rgba(8,28,47,.97)","rgba(85,221,244,.55)");
+    text("CROWD",360,430,28,"#75eaff",900);
+    text("GATES",360,484,66,"#fff",950);
+    text("СОБЕРИ АРМИЮ. ПРОРВИСЬ К КРЕПОСТИ.",360,548,17,"#c6e8f1",800);
+    panel(92,610,536,86,20,"#087e9d","#4fe6ff");
+    text(S.state==="loading"?"ПОДКЛЮЧАЕМСЯ...":S.runStarting?"ЗАПУСК РАУНДА...":"НОВАЯ ИГРА",360,653,22,"#fff",900);
+    panel(92,716,536,74,18,"rgba(255,255,255,.09)","rgba(125,210,235,.35)");
+    text("ПРОДОЛЖИТЬ",360,753,20,"#dff8ff",900);
+    text("Пауза сохраняет текущий раунд",360,842,16,"#b5d3df",600);
+  }
+  if(S.state==="paused"){
+    ctx.fillStyle="rgba(2,8,16,.82)";ctx.fillRect(0,0,W,H);
+    panel(62,430,596,420,28,"rgba(8,28,47,.98)","rgba(85,221,244,.6)");
+    text("ПАУЗА",360,500,42,"#fff",950);
+    panel(112,570,496,82,18,"#087e9d","#4fe6ff");
+    text("ПРОДОЛЖИТЬ",360,611,21,"#fff",900);
+    panel(112,680,496,72,18,"rgba(255,255,255,.09)","rgba(160,220,240,.3)");
+    text("В ГЛАВНОЕ МЕНЮ",360,716,18,"#dff8ff",900);
+    text("Текущий раунд сохранён",360,800,15,"#b5d3df",600);
   }
   if(S.state==="win"||S.state==="lose"){
     ctx.fillStyle="rgba(2,8,16,.78)";ctx.fillRect(0,0,W,H);
@@ -348,10 +377,9 @@ function drawOverlay() {
     text("+"+S.reward+" МОНЕТ     +"+S.ratingGain+" RP",360,512,22,"#ffe09b",900);
     text("ВЫБЕРИ ОДНО УЛУЧШЕНИЕ",360,572,19,"#fff",900);
     const cards=[
-      {key:"crowd",x:62,y:612,title:"БОЛЬШЕ БОЙЦОВ",desc:"+3 к стартовой толпе",cost:upgradeCost("crowd")},
-      {key:"speed",x:370,y:612,title:"СКОРОСТЬ ОГНЯ",desc:"быстрее выпуск бойцов",cost:upgradeCost("speed")},
-      {key:"cannon",x:62,y:724,title:"БРОНЯ ОРУДИЯ",desc:"+20 к прочности",cost:upgradeCost("cannon")},
-      {key:"damage",x:370,y:724,title:"СИЛА АРМИИ",desc:"+25% урона",cost:upgradeCost("damage")}
+      {key:"speed",x:62,y:650,title:"СКОРОСТЬ ОГНЯ",desc:"быстрее выпуск бойцов",cost:upgradeCost("speed")},
+      {key:"cannon",x:370,y:650,title:"БРОНЯ ОРУДИЯ",desc:"+20 к прочности",cost:upgradeCost("cannon")},
+      {key:"damage",x:216,y:762,title:"СИЛА АРМИИ",desc:"+25% урона",cost:upgradeCost("damage")}
     ];
     for(const c of cards){
       panel(c.x,c.y,288,94,17,"rgba(255,255,255,.09)","rgba(200,232,245,.25)");
@@ -360,9 +388,9 @@ function drawOverlay() {
       text(c.cost+" ◈",c.x+144,c.y+76,14,"#ffdc8c",800);
     }
     const hint=S.finishPending?"СОХРАНЯЕМ РЕЗУЛЬТАТ...":S.finishError||S.upgradeError||"Выбери улучшение или коснись ниже, чтобы продолжить";
-    text(hint,360,864,14,"#e0edf4",700);
-    panel(150,890,420,38,12,"rgba(255,255,255,.08)","rgba(255,255,255,.15)");
-    text("ПРОДОЛЖИТЬ БЕЗ ПОКУПКИ",360,909,13,"#d4e7ef",800);
+    text(hint,360,884,14,"#e0edf4",700);
+    panel(150,910,420,38,12,"rgba(255,255,255,.08)","rgba(255,255,255,.15)");
+    text("ПРОДОЛЖИТЬ БЕЗ ПОКУПКИ",360,929,13,"#d4e7ef",800);
   }
   if(S.toast && performance.now()<S.toastUntil){
     panel(120,340,480,54,15,"rgba(100,30,48,.95)","rgba(255,125,145,.5)");
@@ -397,22 +425,63 @@ function pointerPoint(e) {
   return {x:(e.clientX-r.left)/r.width*W,y:(e.clientY-r.top)/r.height*H};
 }
 function hit(x,y,c){return x>=c.x&&x<=c.x+288&&y>=c.y&&y<=c.y+94;}
+function savePausedGame(){
+  try{
+    const snapshot={level:S.level,runId:S.runId,elapsed:S.elapsed,lastShot:S.lastShot,lastWave:S.lastWave,
+      cannonX:S.cannonX,baseHP:S.baseHP,baseMaxHP:S.baseMaxHP,cannonHP:S.cannonHP,cannonMaxHP:S.cannonMaxHP,
+      kills:S.kills,mobs:S.mobs.map(m=>({...m,passed:[...(m.passed||[])]})),gates:S.gates,particles:S.particles,
+      coins:S.coins,rating:S.rating};
+    localStorage.setItem("crowdGatesPausedV1",JSON.stringify(snapshot));
+  }catch(e){console.warn("Pause save failed",e);}
+}
+function restorePausedGame(){
+  try{
+    const raw=localStorage.getItem("crowdGatesPausedV1");if(!raw)return false;
+    const p=JSON.parse(raw);if(!p.runId)return false;
+    Object.assign(S,p);S.mobs=(p.mobs||[]).map(m=>({...m,passed:new Set(m.passed||[])}));
+    S.gates=p.gates||[];S.particles=p.particles||[];S.state="paused";S.dragging=false;return true;
+  }catch(e){console.warn("Pause restore failed",e);return false;}
+}
+function clearPausedGame(){try{localStorage.removeItem("crowdGatesPausedV1");}catch(_){}}
+function pauseGame(){if(S.state!=="playing")return;S.state="paused";S.dragging=false;savePausedGame();}
+function resumeGame(){if(S.state!=="paused")return;S.state="playing";S.lastFrame=performance.now();clearPausedGame();}
+
 canvas.addEventListener("pointerdown",async e=>{
   e.preventDefault();canvas.setPointerCapture?.(e.pointerId);
-  const p=pointerPoint(e);S.cannonX=clamp(p.x,60,W-60);
+  const p=pointerPoint(e);
   if(S.state==="loading") return;
+  if(S.state==="menu"){
+    if(p.y>=600&&p.y<=705){
+      clearPausedGame();reset(S.level);S.state="ready";S.dragging=true;if(!S.runStarting)startRun();return;
+    }
+    if(p.y>=710&&p.y<=800){
+      if(restorePausedGame())resumeGame();
+      else {S.toast="Нет сохранённого раунда";S.toastUntil=performance.now()+2200;}
+      return;
+    }
+    return;
+  }
+  if(S.state==="paused"){
+    if(p.y>=560&&p.y<=660){resumeGame();return;}
+    if(p.y>=675&&p.y<=760){S.state="menu";S.dragging=false;savePausedGame();return;}
+    return;
+  }
   if(S.state==="ready"){
     S.dragging=true;
     if(!S.runStarting) startRun();
     return;
   }
-  if(S.state==="playing"){S.dragging=true;return;}
+  if(S.state==="playing"){
+    if(p.x>=600&&p.x<=710&&p.y>=30&&p.y<=112){pauseGame();return;}
+    S.cannonX=clamp(p.x,60,W-60);S.dragging=true;return;
+  }
+  S.cannonX=clamp(p.x,60,W-60);
   if(S.state==="win"||S.state==="lose"){
     if(S.finishPending||S.upgradeBusy) return;
     if(S.finishError){finish(S.state==="win");return;}
     const cards=[
-      {key:"crowd",x:62,y:612},{key:"speed",x:370,y:612},
-      {key:"cannon",x:62,y:724},{key:"damage",x:370,y:724}
+      {key:"speed",x:62,y:650},{key:"cannon",x:370,y:650},
+      {key:"damage",x:216,y:762}
     ];
     const chosen=cards.find(c=>hit(p.x,p.y,c));
     const nextLevel=S.state==="win"?S.level+1:S.level;
@@ -421,12 +490,12 @@ canvas.addEventListener("pointerdown",async e=>{
       try{
         const r=await api("/api/upgrade",{choice:chosen.key});
         S.user=r.user;S.coins=r.user.coins;S.rating=r.user.rating||0;
-        reset(nextLevel);
+        clearPausedGame();reset(nextLevel);
       }catch(err){
         S.upgradeError=err.message==="not enough coins"?"Не хватает монет":"Не удалось купить улучшение";
       }finally{S.upgradeBusy=false;}
     }else{
-      reset(nextLevel);
+      clearPausedGame();reset(nextLevel);
     }
   }
 },{passive:false});
@@ -445,11 +514,16 @@ function loop(t){
   try{
     const r=await api("/api/auth",{});
     S.user=r.user;S.coins=r.user.coins||0;S.rating=r.user.rating||0;
-    reset(r.user.level||1);S.state="ready";
+    reset(r.user.level||1);S.state="menu";
+    if(restorePausedGame()) S.state="paused";
   }catch(e){
     console.error("Crowd Gates auth:",e);
-    S.state="ready";S.toast="Открой игру через кнопку бота";S.toastUntil=performance.now()+4000;
+    S.state="menu";S.toast="Открой игру через кнопку бота";S.toastUntil=performance.now()+4000;
   }
-  requestAnimationFrame(loop);
+  document.addEventListener("visibilitychange",()=>{
+  if(document.hidden&&S.state==="playing")pauseGame();
+});
+window.addEventListener("pagehide",()=>{if(S.state==="playing")pauseGame();});
+requestAnimationFrame(loop);
 })();
 })();
