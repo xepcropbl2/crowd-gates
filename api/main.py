@@ -231,7 +231,8 @@ async def profile_text(tg_id: int) -> str:
         f"💀 Убийства: <b>{user.get('total_kills',0)}</b>\n"
         f"🔥 Серия побед: <b>{user.get('current_streak',0)}</b> "
         f"(рекорд {user.get('best_streak',0)})\n"
-        f"🪙 Монеты: <b>{user.get('coins',0)}</b>\n\n"
+        f"🪙 Монеты: <b>{user.get('coins',0)}</b>\n"
+        f"📅 В игре с: <b>{(user.get('registered_at') or 'неизвестно')[:10]}</b>\n\n"
         f"<b>Последние 10 боёв</b>\n{history}"
     )
 
