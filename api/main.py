@@ -615,8 +615,8 @@ async def run_finish(payload: dict, u: dict = Depends(verify)):
             "WHERE run_id=? AND status='active'",
             (now, reward, rating_gain, choice, boss_choice, coin_reward, run_id),
         )
+        await db.execute("UPDATE users SET coins=coins+? WHERE telegram_id=?", (coin_reward, u["id"]))
         if payload["win"]:
-            await db.execute("UPDATE users SET coins=coins+? WHERE telegram_id=?", (coin_reward, u["id"]))
             await db.execute(
                 "UPDATE users SET level=level+1, wins=wins+1, total_runs=total_runs+1, "
                 "total_kills=total_kills+?, rating=rating+?, best_level=MAX(best_level,?), "
