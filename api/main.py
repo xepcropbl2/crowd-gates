@@ -207,23 +207,23 @@ async def profile_text(tg_id: int) -> str:
         )
         recent = await cur.fetchall()
     name = ("@" + user["username"]) if user.get("username") else "Игрок"
-    history = "\\n".join(
+    history = "\n".join(
         f"{'🟢' if r['result']=='win' else '🔴'} Этап {r['level']} · "
         f"{'Победа' if r['result']=='win' else 'Поражение'} · {r['kills']} убийств"
         for r in recent
     ) or "Пока нет завершённых боёв."
     return (
-        f"👤 <b>{name}</b>\\n"
-        f"🏅 Рейтинг: <b>{user.get('rating',0)}</b> RP\\n"
-        f"🎯 Текущий этап: <b>{user.get('level',1)}</b>\\n"
-        f"⭐ Лучший этап: <b>{user.get('best_level',1)}</b>\\n"
+        f"👤 <b>{name}</b>\n"
+        f"🏅 Рейтинг: <b>{user.get('rating',0)}</b> RP\n"
+        f"🎯 Текущий этап: <b>{user.get('level',1)}</b>\n"
+        f"⭐ Лучший этап: <b>{user.get('best_level',1)}</b>\n"
         f"⚔️ Бои: <b>{user.get('total_runs',0)}</b> · "
-        f"Победы: <b>{user.get('wins',0)}</b> · Поражения: <b>{user.get('losses',0)}</b>\\n"
-        f"💀 Убийства: <b>{user.get('total_kills',0)}</b>\\n"
+        f"Победы: <b>{user.get('wins',0)}</b> · Поражения: <b>{user.get('losses',0)}</b>\n"
+        f"💀 Убийства: <b>{user.get('total_kills',0)}</b>\n"
         f"🔥 Серия побед: <b>{user.get('current_streak',0)}</b> "
-        f"(рекорд {user.get('best_streak',0)})\\n"
-        f"🪙 Монеты: <b>{user.get('coins',0)}</b>\\n\\n"
-        f"<b>Последние 10 боёв</b>\\n{history}"
+        f"(рекорд {user.get('best_streak',0)})\n"
+        f"🪙 Монеты: <b>{user.get('coins',0)}</b>\n\n"
+        f"<b>Последние 10 боёв</b>\n{history}"
     )
 
 
@@ -246,12 +246,12 @@ async def leaderboard_text(weekly: bool = False) -> str:
             title = "🏆 <b>ОБЩИЙ ТОП</b>"
         rows = await cur.fetchall()
     if not rows:
-        return title + "\\nПока нет результатов. Стань первым!"
+        return title + "\nПока нет результатов. Стань первым!"
     lines = []
     for i, row in enumerate(rows, 1):
         label = ("@" + row["username"]) if row["username"] else "Игрок"
         lines.append(f"{i}. {label} — <b>{row['score'] or 0} RP</b> · {row['games'] or 0} боёв")
-    return title + "\\n" + "\\n".join(lines)
+    return title + "\n" + "\n".join(lines)
 
 
 async def players_text() -> str:
@@ -267,7 +267,7 @@ async def players_text() -> str:
         f"этап {r['level']} · {r['rating']} RP · побед {r['wins']}"
         for i, r in enumerate(rows, 1)
     ]
-    return "👥 <b>ИГРОКИ CROWD GATES</b>\\n" + ("\\n".join(lines) if lines else "Пока игроков нет.")
+    return "👥 <b>ИГРОКИ CROWD GATES</b>\n" + ("\n".join(lines) if lines else "Пока игроков нет.")
 
 
 async def game_stats_text() -> str:
@@ -281,11 +281,11 @@ async def game_stats_text() -> str:
         cur = await db.execute("SELECT COUNT(*) FROM users")
         users = (await cur.fetchone())[0]
     return (
-        "📊 <b>СТАТИСТИКА CROWD GATES</b>\\n"
-        f"👥 Игроков: <b>{users}</b>\\n"
-        f"⚔️ Завершённых боёв: <b>{games or 0}</b>\\n"
-        f"🟢 Побед: <b>{wins or 0}</b>\\n"
-        f"🔴 Поражений: <b>{losses or 0}</b>\\n"
+        "📊 <b>СТАТИСТИКА CROWD GATES</b>\n"
+        f"👥 Игроков: <b>{users}</b>\n"
+        f"⚔️ Завершённых боёв: <b>{games or 0}</b>\n"
+        f"🟢 Побед: <b>{wins or 0}</b>\n"
+        f"🔴 Поражений: <b>{losses or 0}</b>\n"
         f"💀 Убийств: <b>{kills or 0}</b>"
     )
 
@@ -505,8 +505,8 @@ async def run_finish(payload: dict, u: dict = Depends(verify)):
         else:
             await db.execute(
                 "UPDATE users SET level=1, losses=losses+1, total_runs=total_runs+1, "
-                "total_kills=total_kills+?, current_streak=0 WHERE telegram_id=?",
-                (kills, u["id"]),
+                "total_kills=total_kills+?, best_level=MAX(best_level,?), current_streak=0 WHERE telegram_id=?",
+                (kills, level, u["id"]),
             )
         await db.execute(
             "INSERT INTO runs(telegram_id,level,result,reward,kills,rating_gain) VALUES(?,?,?,?,?,?)",
