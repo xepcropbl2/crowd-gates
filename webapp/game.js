@@ -146,7 +146,7 @@ function reset(level) {
   S.reserve = Infinity; // Unlimited stream; holding the screen controls production.
   S.crowd = 0; S.reward = 0; S.ratingGain = 0;
   S.runId = null; S.runStarting = false; S.finishPending = false;
-  S.bossRewardChoice=null;
+  S.bossRewardChoice=null; S.coinReward=0;
   S.finishError = ""; S.upgradeBusy = false; S.upgradeError = ""; S.selectedUpgrade=null; S.pendingUpgradeChoice=null;
   S.dragging = false; S.shake = 0; S.state = "menu";
 }
@@ -708,7 +708,7 @@ function drawOverlay() {
     text("ХАРАКТЕРИСТИКИ ПУШКИ",360,325,30,"#fff",950);
     text(c.name,360,375,20,"#7ceaff",900);
     const rows=[
-      ["УРОН БОЙЦОВ","×"+w.damage.toFixed(2),"база × улучшения × пушка"],
+      ["УРОН БОЙЦОВ","×"+w.damage.toFixed(2),"обычный "+(1*w.damage).toFixed(2)+" · снайпер "+(.8*w.damage).toFixed(2)+" · тяжёлый "+(1.55*w.damage).toFixed(2)],
       ["СКОРОСТРЕЛЬНОСТЬ",w.fire.toFixed(2)+" выстр./сек","с учётом всех усилений"],
       ["ПРОЧНОСТЬ КРЕПОСТИ",w.hp+" HP","с учётом брони пушки"],
       ["ПОСТОЯННОЕ УСИЛЕНИЕ УРОНА","ур. "+(S.user?.damage||1),"каждый уровень +25%"],
