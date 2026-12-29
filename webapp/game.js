@@ -20,7 +20,7 @@ const MAX_ACTIVE_UNITS = 120;
 const S = {
   state: "loading", user: null, level: 1, rating: 0,
   cannonX: W / 2, crowd: 18, reserve: 18, mobs: [], gates: [],
-  particles: [], stars: [], elapsed: 0, lastShot: 0, lastWave: 0,
+  particles: [], stars: [], bossProjectiles: [], elapsed: 0, lastShot: 0, lastWave: 0,
   baseHP: 520, baseMaxHP: 520, cannonHP: 220, cannonMaxHP: 220,
   kills: 0, reward: 0, ratingGain: 0, runId: null,
   dragging: false, runStarting: false, finishPending: false, menuSelection: 0,
@@ -119,7 +119,7 @@ function makeGates() {
 function reset(level) {
   S.level = Math.max(1, level || 1);
   S.enemyWaveIndex=0;
-  S.mobs.length = 0; S.particles.length = 0; S.gates = makeGates();
+  S.mobs.length = 0; S.particles.length = 0; S.bossProjectiles.length = 0; S.gates = makeGates();
   S.elapsed = 0; S.lastShot = 0; S.lastWave = 0; S.kills = 0;
   S.spawnIndex = 0; S.nextRangedAt = 0; S.nextGateAt = 10500; S.nextGateRow = 2;
   S.boss=null; S.bossSpawned=false; S.bossDefeated=false; S.bossPhase=false;
@@ -212,12 +212,12 @@ function endRun(win,reason="") {
   completeStage(win,reason);
 }
 function beginBossPhase(){
-  S.bossSpawned=true;S.bossPhase=true;S.bossDefeated=false;S.dragging=false;
+  S.bossSpawned=true;S.bossPhase=true;S.bossDefeated=false;S.bossProjectiles.length=0;S.dragging=false;
   // Clear enemy attackers but keep friendly troops and the open-field gate course for the boss fight.
   S.mobs=S.mobs.filter(m=>m.team==="blue"&&!m.dead);S.lastWave=S.elapsed;S.lastShot=0;
   const type=["crusher","hunter","devourer"][(S.level-2)%3];
   // Boss health grows sub-linearly so upgrades remain meaningful through stage 100.
-  const scaledHp=1600+S.level*40+Math.pow(S.level,1.15)*7;
+  const scaledHp=1050+S.level*14+Math.pow(S.level,1.12)*5;
   const specs={
     crusher:{hp:Math.round(scaledHp*1.12),radius:66,timer:60000,moveEvery:3900,attackEvery:3900,moveRate:.00034},
     hunter:{hp:Math.round(scaledHp*.92),radius:43,timer:60000,moveEvery:2200,attackEvery:4200,moveRate:.00085},
@@ -391,7 +391,7 @@ function update(dt) {
       else if(b.type==="hunter")b.warning={kind:"dash",fromX:b.x,fromY:b.y,toX:rand(80,640),toY:rand(280,900),until:S.elapsed+820};
       else b.warning={kind:"pull",x:b.x,y:b.y,radius:245,damage:1.15,until:S.elapsed+1000};
     }
-    if(b.timer<=0){completeStage(false,"Время боя с боссом истекло");return;}
+    if(b.timer<=0){S.bossDefeated=false;completeStage(true,"Бонусный бой завершён: босс не побеждён");return;}
   }
   const waveDelay=Math.max(1450,2400-S.level*55);
   if(!S.bossPhase&&now-S.lastWave>=waveDelay){S.lastWave=now;spawnRed();}
@@ -407,13 +407,6 @@ function update(dt) {
     if(m.team==="blue"){
       // Troops never home in on bosses: they keep moving in the direction set by the player.
       m.y-=m.speed*k;
-      // During the bonus round, troops slow down when they reach the boss so the fight
-      // becomes a sustained clash instead of a one-frame pass-through.
-      if(S.bossPhase&&S.boss){
-        const bx=m.x-S.boss.x,by=m.y-S.boss.y;
-        const holdRadius=S.boss.radius+unitRadius(m)+105;
-        if(bx*bx+by*by<holdRadius*holdRadius)m.y+=m.speed*k*.82;
-      }
       for(const g of S.gates){
         if(Math.abs(m.y-g.y)>100 || m.passed.has(g.id)) continue;
         const before=m.prevY-g.prevY, after=m.y-g.y;
@@ -465,32 +458,35 @@ function update(dt) {
   solveUnitCollisions(k);
   if(S.boss){
     const b=S.boss;
-    // Continuous squad damage removes per-unit cooldown jitter, especially against the fast Hunter.
-    const attackReach=b.type==="hunter"?185:150;
-    const attackers=[];
-    let damageTotal=0;
-    for(const unit of S.mobs){
-      if(unit.dead||unit.team!=="blue")continue;
-      const dx=unit.x-b.x,dy=unit.y-b.y;
-      const reach=b.radius+unitRadius(unit)+attackReach;
-      if(dx*dx+dy*dy<reach*reach){attackers.push(unit);damageTotal+=Math.max(.5,unit.damage||1);}
+    // A limited front line fires visible projectiles. Proximity alone never deals damage.
+    const shooters=S.mobs
+      .filter(unit=>!unit.dead&&unit.team==="blue"&&Math.hypot(unit.x-b.x,unit.y-b.y)<470)
+      .sort((a,z)=>Math.hypot(a.x-b.x,a.y-b.y)-Math.hypot(z.x-b.x,z.y-b.y))
+      .slice(0,14);
+    for(const unit of shooters){
+      if(S.elapsed<(unit.nextBossShot||0)||S.bossProjectiles.length>=90)continue;
+      unit.nextBossShot=S.elapsed+820+(unit.kind==="heavy"?120:0);
+      const dx=b.x-unit.x,dy=b.y-unit.y,d=Math.max(1,Math.hypot(dx,dy));
+      const progression=1+Math.min(.65,(S.level-1)*.006);
+      const damage=Math.min(11,5.2*(unit.damage||1)*progression);
+      S.bossProjectiles.push({x:unit.x,y:unit.y,vx:dx/d*13,vy:dy/d*13,damage,life:1000});
     }
-    if(attackers.length){
-      const averageDamage=damageTotal/attackers.length;
-      const squadDps=clamp(48+attackers.length*.48,48,105);
-      const progressionScale=1+Math.min(1.5,(S.level-1)*.015);
-      const upgradeScale=clamp(1+(averageDamage-1)*.06,1,1.8);
-      const damageScale=clamp(progressionScale*upgradeScale,1,3.2);
-      const hunterOpening=b.type==="hunter"&&S.elapsed<(b.recoverUntil||0)?1.35:1;
-      const typeScale=b.type==="devourer"?1.05:1;
-      b.hp-=squadDps*damageScale*hunterOpening*typeScale*(dt/1000);
-      if(S.elapsed>=b.damageFxAt){
-        b.flash=115;b.damageFxAt=S.elapsed+160;
-        const impact=attackers[Math.floor(attackers.length/2)];
-        particle((impact.x+b.x)/2,(impact.y+b.y)/2,"#ffe08a",3,2.1);
+    for(let i=S.bossProjectiles.length-1;i>=0;i--){
+      const shot=S.bossProjectiles[i];
+      shot.x+=shot.vx*k;shot.y+=shot.vy*k;shot.life-=dt;
+      if((shot.x-b.x)**2+(shot.y-b.y)**2<(b.radius+9)**2){
+        b.hp-=shot.damage;b.flash=150;
+        particle(shot.x,shot.y,b.type==="hunter"?"#ff9bd5":"#ffe08a",4,2.6);
+        S.bossProjectiles.splice(i,1);
+        continue;
       }
+      if(shot.life<=0||shot.x<0||shot.x>W||shot.y<0||shot.y>H)S.bossProjectiles.splice(i,1);
     }
-    if(b.hp<=0){S.bossDefeated=true;S.mobs=[];completeStage(true);return;}
+    if(b.hp<=0){
+      S.bossDefeated=true;S.mobs=[];S.bossProjectiles.length=0;
+      S.toast="БОСС ПОВЕРЖЕН! БОНУС НАЧИСЛЕН";S.toastUntil=performance.now()+2200;
+      completeStage(true);return;
+    }
   }
   if(S.elapsed>=S.nextRangedAt){
     S.nextRangedAt=S.elapsed+360;
@@ -759,6 +755,10 @@ function draw(t) {
   for(const g of S.gates) drawGate(g,t);
   if(S.boss)drawBoss();
   for(const m of S.mobs) drawUnit(m,t);
+  for(let i=0;i<S.bossProjectiles.length;i++){
+    const shot=S.bossProjectiles[i];ctx.save();ctx.shadowColor="#ffe08a";ctx.shadowBlur=12;
+    ctx.fillStyle="#fff0a8";ctx.beginPath();ctx.arc(shot.x,shot.y,5,0,Math.PI*2);ctx.fill();ctx.restore();
+  }
   for(let i=0;i<S.particles.length;i++){
     const p=S.particles[i];ctx.globalAlpha=clamp(p.life/p.max,0,1);ctx.fillStyle=p.color;
     ctx.beginPath();ctx.arc(p.x,p.y,p.size,0,Math.PI*2);ctx.fill();
@@ -777,7 +777,7 @@ function savePausedGame(){
       nextGateId:S.nextGateId,spawnIndex:S.spawnIndex,enemyWaveIndex:S.enemyWaveIndex,nextRangedAt:S.nextRangedAt,
        nextGateAt:S.nextGateAt,nextGateRow:S.nextGateRow,
       cannonX:S.cannonX,baseHP:S.baseHP,baseMaxHP:S.baseMaxHP,cannonHP:S.cannonHP,cannonMaxHP:S.cannonMaxHP,
-      kills:S.kills,mobs:S.mobs.map(m=>({...m,passed:[...(m.passed||[])]})),gates:S.gates,particles:S.particles,
+      kills:S.kills,mobs:S.mobs.map(m=>({...m,passed:[...(m.passed||[])]})),gates:S.gates,particles:S.particles,bossProjectiles:S.bossProjectiles,
       rating:S.rating,boss:S.boss,bossEligible:S.bossEligible,bossSpawned:S.bossSpawned,bossDefeated:S.bossDefeated,bossPhase:S.bossPhase,eliteBuff:S.eliteBuff};
     localStorage.setItem("crowdGatesPausedV1",JSON.stringify(snapshot));
   }catch(e){console.warn("Pause save failed",e);}
@@ -788,7 +788,7 @@ function restorePausedGame(){
     const p=JSON.parse(raw);if(!p.runId)return false;
     Object.assign(S,p);S.nextGateAt=Number.isFinite(p.nextGateAt)?p.nextGateAt:S.elapsed+10500;S.nextGateRow=Number.isFinite(p.nextGateRow)?p.nextGateRow:2;
     S.mobs=(p.mobs||[]).map(m=>({...m,passed:new Set(m.passed||[])}));
-    S.gates=p.gates||[];S.particles=p.particles||[];S.state="paused";S.dragging=false;return true;
+    S.gates=p.gates||[];S.particles=p.particles||[];S.bossProjectiles=p.bossProjectiles||[];S.state="paused";S.dragging=false;return true;
   }catch(e){console.warn("Pause restore failed",e);return false;}
 }
 function clearPausedGame(){try{localStorage.removeItem("crowdGatesPausedV1");}catch(_){}}
