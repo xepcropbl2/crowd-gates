@@ -66,6 +66,16 @@ async def db_init():
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
         """)
+        cur = await db.execute("PRAGMA table_info(users)")
+        columns = {row[1] for row in await cur.fetchall()}
+        for name, definition in [
+            ("fire_rate", "INTEGER DEFAULT 1"),
+            ("cannon_hp", "INTEGER DEFAULT 1"),
+            ("rating", "INTEGER DEFAULT 0"),
+            ("damage", "INTEGER DEFAULT 1"),
+        ]:
+            if name not in columns:
+                await db.execute(f"ALTER TABLE users ADD COLUMN {name} {definition}")
         await db.commit()
 
 
