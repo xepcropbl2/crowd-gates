@@ -211,30 +211,9 @@ function update(dt) {
     g.prevY=g.y; g.y+=1.05*k; g.pulse+=.045*k;
     if(g.moving) g.x=g.baseX+Math.sin(S.elapsed*g.moveRate+g.phase)*g.amplitude;
   }
-  // Recycle whole gate pairs together so their two routes stay aligned.
-  const gateRows=new Map();
-  for(const g of S.gates){
-    const key=g.rowId||("single-"+g.id);
-    if(!gateRows.has(key)) gateRows.set(key,[]);
-    gateRows.get(key).push(g);
-  }
-  const regularRows=[...gateRows.entries()].filter(([key])=>key!=="bonus").sort((a,b)=>Math.min(...a[1].map(g=>g.y))-Math.min(...b[1].map(g=>g.y)));
-  for(const [key,row] of regularRows){
-    if(row[0].y<=H+100) continue;
-    const others=regularRows.filter(([otherKey])=>otherKey!==key).flatMap(([,items])=>items);
-    const top=others.length?Math.min(...others.map(g=>g.y)):470;
-    const newY=top-360-rand(0,35);
-    for(const g of row){
-      g.y=newY;g.prevY=newY;g.x=g.lane==="left"?rand(190,265):rand(455,530);
-      g.type=gateType();g.count=0;g.id=S.nextGateId++;
-    }
-  }
-  const bonus=S.gates.find(g=>g.rowId==="bonus");
-  if(bonus&&bonus.y>H+100){
-    const top=Math.min(...S.gates.filter(g=>g!==bonus).map(g=>g.y));
-    bonus.y=top-390;bonus.prevY=bonus.y;bonus.id=S.nextGateId++;
-    bonus.type=Math.random()<.8?"x5":"x10";bonus.count=0;
-  }
+  // Gates are one-pass tactical decisions: once a pair leaves the arena,
+  // it is removed instead of endlessly respawning more gate rows.
+  S.gates=S.gates.filter(g=>g.y<=H+100);
   for(const p of S.particles) { p.x+=p.vx*k; p.y+=p.vy*k; p.life-=k; p.vx*=.985; p.vy*=.985; }
   S.particles=S.particles.filter(p=>p.life>0);
 
