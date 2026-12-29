@@ -270,20 +270,41 @@ function update(dt) {
     S.mobs.push(...spawnedThisFrame.slice(0, room));
   }
 
-  // Столкновения синих и красных
-  for (let i = 0; i < S.mobs.length; i++) {
-    const a = S.mobs[i];
+  // Столкновения через пространственную сетку: вместо полного O(n²)-перебора
+  // проверяем только соседние ячейки вокруг каждого персонажа.
+  const collisionCellSize = 26;
+  const collisionGrid = new Map();
+
+  for (const a of S.mobs) {
     if (a.dead) continue;
-    for (let j = i + 1; j < S.mobs.length; j++) {
-      const b = S.mobs[j];
-      if (b.dead || a.team === b.team) continue;
-      const dx = a.x - b.x;
-      const dy = a.y - b.y;
-      if (dx * dx + dy * dy < 26 * 26) {
-        a.dead = true;
-        b.dead = true;
-        break;
+
+    const cellX = Math.floor(a.x / collisionCellSize);
+    const cellY = Math.floor(a.y / collisionCellSize);
+    let collided = false;
+
+    for (let ox = -1; ox <= 1 && !collided; ox++) {
+      for (let oy = -1; oy <= 1 && !collided; oy++) {
+        const bucket = collisionGrid.get(`${cellX + ox},${cellY + oy}`);
+        if (!bucket) continue;
+
+        for (const b of bucket) {
+          if (b.dead || a.team === b.team) continue;
+          const dx = a.x - b.x;
+          const dy = a.y - b.y;
+          if (dx * dx + dy * dy < 26 * 26) {
+            a.dead = true;
+            b.dead = true;
+            collided = true;
+            break;
+          }
+        }
       }
+    }
+
+    if (!a.dead) {
+      const key = `${cellX},${cellY}`;
+      if (!collisionGrid.has(key)) collisionGrid.set(key, []);
+      collisionGrid.get(key).push(a);
     }
   }
 
