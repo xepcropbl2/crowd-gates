@@ -672,6 +672,11 @@ function drawUnit(m,t) {
       ctx.fillStyle="#34618b";rounded(-8,-3,16,12,2);ctx.fill();ctx.fillStyle="#fff";ctx.font="900 5px system-ui";ctx.textAlign="center";ctx.fillText("VODKA",0,4);
     }
     ctx.restore();
+    // Angry bottle-gang face: heavy brows, glowing eyes and a crooked snarl.
+    ctx.fillStyle="#211923";ctx.beginPath();ctx.ellipse(-4,-10,2.4,3.2,0,0,Math.PI*2);ctx.ellipse(4,-10,2.4,3.2,0,0,Math.PI*2);ctx.fill();
+    ctx.strokeStyle="#211923";ctx.lineWidth=2.2;ctx.beginPath();ctx.moveTo(-8,-15);ctx.lineTo(-2,-13);ctx.moveTo(8,-15);ctx.lineTo(2,-13);ctx.stroke();
+    ctx.fillStyle="#5a1725";ctx.beginPath();ctx.moveTo(-5,-1);ctx.lineTo(6,-3);ctx.lineTo(4,3);ctx.lineTo(-3,4);ctx.closePath();ctx.fill();
+    ctx.fillStyle="#fff0d0";ctx.fillRect(-3,-2,2,3);ctx.fillRect(2,-3,2,3);
   }else if(m.kind==="marksman"){
     // Detailed medical syringe with needle, barrel, graduations and plunger.
     ctx.save();ctx.rotate(-.38);
@@ -681,13 +686,21 @@ function drawUnit(m,t) {
     ctx.fillStyle="#65c8b7";ctx.fillRect(-5,-23,10,23);
     ctx.strokeStyle="#416f70";ctx.lineWidth=1;for(let yy=-19;yy<0;yy+=6){ctx.beginPath();ctx.moveTo(3,yy);ctx.lineTo(6,yy);ctx.stroke();}
     ctx.fillStyle="#dce8ef";ctx.fillRect(-3,-34,6,5);ctx.fillRect(-11,-35,22,3);ctx.fillRect(-2,10,4,8);ctx.fillRect(-10,17,20,3);
+    // Neon-green fluid, tiny stoner shades and a playful vapor curl.
+    ctx.fillStyle="#69e6a2";ctx.fillRect(-5,-12,10,11);
+    ctx.fillStyle="#142b35";rounded(-9,-25,8,5,2);ctx.fill();rounded(1,-25,8,5,2);ctx.fill();
+    ctx.strokeStyle="#142b35";ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(-1,-23);ctx.lineTo(1,-23);ctx.stroke();
+    ctx.strokeStyle="#9af5d0";ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(8,-31);ctx.bezierCurveTo(17,-39,5,-43,12,-49);ctx.stroke();
     ctx.restore();
   }else if(m.kind==="heavy"){
     // Resinous hashish brick with bevelled edges, pressed texture and gold flecks.
     ctx.beginPath();ctx.moveTo(-15,-12);ctx.lineTo(-10,-20);ctx.lineTo(8,-22);ctx.lineTo(16,-13);ctx.lineTo(15,9);ctx.lineTo(8,16);ctx.lineTo(-12,14);ctx.lineTo(-17,5);ctx.closePath();
     const stone=ctx.createLinearGradient(-14,-18,14,16);stone.addColorStop(0,"#c49a62");stone.addColorStop(.45,"#806044");stone.addColorStop(1,"#493322");ctx.fillStyle=stone;ctx.fill();ctx.strokeStyle="#e0bd85";ctx.lineWidth=2;ctx.stroke();
     ctx.fillStyle="rgba(238,204,139,.55)";ctx.beginPath();ctx.moveTo(-8,-12);ctx.lineTo(5,-17);ctx.lineTo(11,-10);ctx.lineTo(-3,-5);ctx.closePath();ctx.fill();
-    for(let i=0;i<11;i++){ctx.fillStyle=i%2?"rgba(35,24,16,.4)":"rgba(241,206,140,.55)";ctx.beginPath();ctx.arc(Math.sin(i*8)*11,Math.cos(i*5)*10,1.3,0,Math.PI*2);ctx.fill();}
+    for(let i=0;i<18;i++){ctx.fillStyle=i%2?"rgba(35,24,16,.48)":"rgba(241,206,140,.62)";ctx.beginPath();ctx.arc(Math.sin(i*8)*12,Math.cos(i*5)*10,1.5,0,Math.PI*2);ctx.fill();}
+    // Pressed resin stamp and cracked, crumbly edge.
+    ctx.strokeStyle="#d8b77c";ctx.lineWidth=1.8;ctx.beginPath();ctx.moveTo(-5,-5);ctx.lineTo(0,-12);ctx.lineTo(6,-5);ctx.lineTo(4,3);ctx.lineTo(-4,3);ctx.closePath();ctx.stroke();
+    ctx.fillStyle="#e0c58e";ctx.font="900 7px system-ui";ctx.textAlign="center";ctx.fillText("H",0,1);
   }else{
     // Hand-rolled cannabis joint: tapered paper, twisted end and glowing tip.
     ctx.save();ctx.rotate(-.58);
@@ -710,11 +723,14 @@ function drawCannon(t) {
     // Full, symmetrical seven-point cannabis leaf, spread like a Canadian maple silhouette.
     ctx.shadowColor="rgba(77,222,102,.6)";ctx.shadowBlur=15;
     ctx.fillStyle="#36a852";ctx.strokeStyle="#b9ef9a";ctx.lineWidth=2.2;
-    const tips=[[-4,-78],[-25,-67],[-48,-59],[-42,-35],[-70,-27],[-52,-8],[-59,13],[-29,7],[-18,34],[0,20],[18,34],[29,7],[59,13],[52,-8],[70,-27],[42,-35],[48,-59],[25,-67],[4,-78]];
-    ctx.beginPath();ctx.moveTo(0,34);ctx.lineTo(...tips[0]);
+    const tips=[[0,-88],[-12,-69],[-31,-82],[-29,-57],[-55,-66],[-45,-42],[-72,-38],[-51,-18],[-68,-4],[-39,-2],[-45,25],[-20,14],[-9,42],[0,24],[9,42],[20,14],[45,25],[39,-2],[68,-4],[51,-18],[72,-38],[45,-42],[55,-66],[29,-57],[31,-82],[12,-69]];
+    ctx.beginPath();ctx.moveTo(0,36);ctx.lineTo(...tips[0]);
     for(let i=1;i<tips.length;i++)ctx.lineTo(...tips[i]);
-    ctx.lineTo(0,34);ctx.closePath();ctx.fill();ctx.stroke();
-    ctx.shadowBlur=0;ctx.strokeStyle="#d8f5b5";ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(0,30);ctx.lineTo(0,-69);ctx.moveTo(0,-10);ctx.lineTo(-49,-48);ctx.moveTo(0,-10);ctx.lineTo(49,-48);ctx.moveTo(0,9);ctx.lineTo(-43,1);ctx.moveTo(0,9);ctx.lineTo(43,1);ctx.stroke();
+    ctx.lineTo(0,36);ctx.closePath();ctx.fill();ctx.stroke();
+    ctx.shadowBlur=0;ctx.strokeStyle="#d8f5b5";ctx.lineWidth=2.5;ctx.beginPath();
+    ctx.moveTo(0,30);ctx.lineTo(0,-79);
+    for(const side of [-1,1]){ctx.moveTo(0,-10);ctx.lineTo(side*48,-48);ctx.moveTo(0,-3);ctx.lineTo(side*62,-30);ctx.moveTo(0,10);ctx.lineTo(side*38,4);ctx.moveTo(0,20);ctx.lineTo(side*22,29);}
+    ctx.stroke();
   }else if(cannon==="assault"){
     // Large resin/hashish stone weapon.
     const g=ctx.createLinearGradient(-45,-60,45,45);g.addColorStop(0,"#c69a62");g.addColorStop(.5,"#866044");g.addColorStop(1,"#493321");
