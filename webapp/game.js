@@ -554,10 +554,28 @@ function drawFortress(t) {
   ctx.save();ctx.shadowColor="rgba(255,83,115,.35)";ctx.shadowBlur=28;
   const g=ctx.createLinearGradient(0,32,0,160);g.addColorStop(0,"#ff8b89");g.addColorStop(1,"#9d3454");
   rounded(190,34,340,112,26);ctx.fillStyle=g;ctx.fill();
-  const bottles=[[-118,55,"#e8b94f"],[-70,44,"#9dce68"],[-18,58,"#d9e5e9"],[35,45,"#e7b64c"],[88,56,"#d9e5e9"]];
-  for(const [bx,by,liquid] of bottles){ctx.save();ctx.translate(360+bx,by);rounded(-12,-34,24,55,7);ctx.fillStyle=liquid;ctx.fill();rounded(-6,-45,12,15,3);ctx.fillStyle="#c8d8e1";ctx.fill();rounded(-9,-12,18,18,3);ctx.fillStyle="rgba(255,255,255,.72)";ctx.fill();ctx.fillStyle="#243444";ctx.font="900 8px system-ui";ctx.textAlign="center";ctx.fillText("ALC",0,0);ctx.restore();}
-  ctx.shadowBlur=0;ctx.fillStyle="rgba(255,255,255,.12)";for(let x=220;x<510;x+=58){rounded(x,18,34,32,8);ctx.fill();}
-  text("БАЗА АЛКОГОЛЬ",360,82,27,"#fff",900);text("СКЛАД БУТЫЛОК · ЦЕЛЬ ШТУРМА",360,119,12,"#ffd9df",800);
+  // Readable silhouettes: long-neck beer bottle, square vodka bottle, sparkling-wine bottle.
+  const bottles=[
+    {x:244,y:57,type:"beer"},{x:302,y:48,type:"vodka"},{x:360,y:57,type:"champagne"},{x:418,y:48,type:"beer"},{x:476,y:57,type:"vodka"}
+  ];
+  for(const b of bottles){
+    ctx.save();ctx.translate(b.x,b.y);
+    if(b.type==="beer"){
+      ctx.fillStyle="#9b581d";ctx.strokeStyle="#f1c66b";ctx.lineWidth=2;
+      ctx.beginPath();ctx.moveTo(-10,-13);ctx.lineTo(-10,-27);ctx.lineTo(-6,-33);ctx.lineTo(-6,-45);ctx.lineTo(6,-45);ctx.lineTo(6,-33);ctx.lineTo(10,-27);ctx.lineTo(10,-13);ctx.lineTo(12,21);ctx.quadraticCurveTo(0,28,-12,21);ctx.closePath();ctx.fill();ctx.stroke();
+      ctx.fillStyle="#e7c05b";ctx.fillRect(-5,-48,10,5);ctx.fillStyle="#f3d87c";rounded(-9,-4,18,15,2);ctx.fill();ctx.fillStyle="#503315";ctx.font="900 7px system-ui";ctx.textAlign="center";ctx.fillText("BEER",0,6);
+    }else if(b.type==="champagne"){
+      ctx.fillStyle="#b9a04d";ctx.strokeStyle="#f7e8a7";ctx.lineWidth=2;
+      ctx.beginPath();ctx.moveTo(-8,-15);ctx.lineTo(-9,-28);ctx.lineTo(-5,-34);ctx.lineTo(-5,-46);ctx.lineTo(5,-46);ctx.lineTo(5,-34);ctx.lineTo(9,-28);ctx.lineTo(8,-15);ctx.lineTo(12,20);ctx.quadraticCurveTo(0,28,-12,20);ctx.closePath();ctx.fill();ctx.stroke();
+      ctx.fillStyle="#f2df9a";ctx.fillRect(-5,-52,10,7);ctx.fillStyle="#e9d47e";ctx.fillRect(-6,-46,12,5);ctx.fillStyle="#f8eab9";rounded(-9,-3,18,14,2);ctx.fill();ctx.fillStyle="#544321";ctx.font="900 6px system-ui";ctx.textAlign="center";ctx.fillText("BRUT",0,6);
+    }else{
+      ctx.fillStyle="#dce8ed";ctx.strokeStyle="#fff";ctx.lineWidth=2;
+      ctx.beginPath();ctx.moveTo(-11,-12);ctx.lineTo(-11,-27);ctx.lineTo(-6,-34);ctx.lineTo(-6,-43);ctx.lineTo(6,-43);ctx.lineTo(6,-34);ctx.lineTo(11,-27);ctx.lineTo(11,-12);ctx.lineTo(13,20);ctx.quadraticCurveTo(0,28,-13,20);ctx.closePath();ctx.fill();ctx.stroke();
+      ctx.fillStyle="#617f91";ctx.fillRect(-6,-49,12,6);ctx.fillStyle="#315b83";rounded(-10,-3,20,15,2);ctx.fill();ctx.fillStyle="#fff";ctx.font="900 6px system-ui";ctx.textAlign="center";ctx.fillText("VODKA",0,6);
+    }
+    ctx.restore();
+  }
+  ctx.shadowBlur=0;text("БАЗА АЛКОГОЛЬ",360,82,27,"#fff",900);text("СКЛАД БУТЫЛОК · ЦЕЛЬ ШТУРМА",360,119,12,"#ffd9df",800);
   bar(220,154,280,9,S.baseHP/S.baseMaxHP,"#52e3bd");ctx.restore();
 }
 function drawGate(g,t) {
@@ -627,41 +645,117 @@ function drawBoss(){
   ctx.restore();
 }
 function drawUnit(m,t) {
-  const blue=m.team==="blue",bob=Math.sin(m.phase)*3;
-  ctx.save();ctx.translate(m.x,m.y+bob);const scale=clamp(unitRadius(m)/15,.9,2.1);ctx.scale(scale,scale);
-  ctx.fillStyle=blue?"rgba(51,195,255,.18)":"rgba(255,80,113,.18)";ctx.beginPath();ctx.ellipse(0,14,17,8,0,0,Math.PI*2);ctx.fill();
+  const blue=m.team==="blue",bob=Math.sin(m.phase)*2.5;
+  ctx.save();ctx.translate(m.x,m.y+bob);
+  const scale=clamp(unitRadius(m)/15,.9,2.1);ctx.scale(scale,scale);
+  ctx.fillStyle=blue?"rgba(51,195,255,.2)":"rgba(255,80,113,.2)";
+  ctx.beginPath();ctx.ellipse(0,15,18,8,0,0,Math.PI*2);ctx.fill();
   if(!blue){
-    const beer=m.kind==="runner"||m.kind==="tank";rounded(-10,-19,20,37,5);ctx.fillStyle=beer?"#b47a2c":"#dce8ed";ctx.fill();rounded(-5,-28,10,12,3);ctx.fillStyle="#d6e0e5";ctx.fill();rounded(-8,-5,16,15,3);ctx.fillStyle=beer?"#f2d16d":"#f5f5ec";ctx.fill();ctx.fillStyle="#26313a";ctx.font="900 7px system-ui";ctx.textAlign="center";ctx.fillText(beer?"BEER":"VODKA",0,4);
+    // Three unmistakable bottle silhouettes: beer, vodka and champagne.
+    const type=m.kind==="runner"?"beer":m.kind==="tank"?"champagne":"vodka";
+    ctx.save();
+    if(type==="beer"){
+      ctx.fillStyle="#a65c19";ctx.strokeStyle="#f2c56c";ctx.lineWidth=1.8;
+      ctx.beginPath();ctx.moveTo(-9,-12);ctx.lineTo(-10,-19);ctx.lineTo(-6,-24);ctx.lineTo(-6,-29);ctx.lineTo(6,-29);ctx.lineTo(6,-24);ctx.lineTo(10,-19);ctx.lineTo(9,-12);ctx.lineTo(10,17);ctx.quadraticCurveTo(0,22,-10,17);ctx.closePath();ctx.fill();ctx.stroke();
+      ctx.fillStyle="#f4d36f";rounded(-8,-5,16,12,2);ctx.fill();
+      ctx.fillStyle="#4a2d15";ctx.font="900 6px system-ui";ctx.textAlign="center";ctx.fillText("LAGER",0,3);
+      ctx.fillStyle="#e9bd57";ctx.fillRect(-5,-32,10,4);
+    }else if(type==="champagne"){
+      ctx.fillStyle="#b7a04d";ctx.strokeStyle="#f5e4a0";ctx.lineWidth=1.8;
+      ctx.beginPath();ctx.moveTo(-7,-15);ctx.lineTo(-8,-22);ctx.lineTo(-5,-27);ctx.lineTo(-5,-34);ctx.lineTo(5,-34);ctx.lineTo(5,-27);ctx.lineTo(8,-22);ctx.lineTo(7,-15);ctx.lineTo(10,15);ctx.quadraticCurveTo(0,22,-10,15);ctx.closePath();ctx.fill();ctx.stroke();
+      ctx.fillStyle="#e5c76d";ctx.fillRect(-5,-36,10,8);ctx.fillStyle="#f2df9a";ctx.fillRect(-4,-43,8,7);
+      ctx.fillStyle="#f6e8b6";rounded(-8,-3,16,11,2);ctx.fill();ctx.fillStyle="#514323";ctx.font="900 6px system-ui";ctx.textAlign="center";ctx.fillText("BRUT",0,4);
+    }else{
+      ctx.fillStyle="#dbe8ed";ctx.strokeStyle="#ffffff";ctx.lineWidth=1.8;
+      ctx.beginPath();ctx.moveTo(-8,-13);ctx.lineTo(-9,-21);ctx.lineTo(-5,-27);ctx.lineTo(-5,-34);ctx.lineTo(5,-34);ctx.lineTo(5,-27);ctx.lineTo(9,-21);ctx.lineTo(8,-13);ctx.lineTo(10,16);ctx.quadraticCurveTo(0,21,-10,16);ctx.closePath();ctx.fill();ctx.stroke();
+      ctx.fillStyle="#c7d2d8";ctx.fillRect(-5,-38,10,5);ctx.fillStyle="#526b7a";ctx.fillRect(-5,-43,10,5);
+      ctx.fillStyle="#34618b";rounded(-8,-3,16,12,2);ctx.fill();ctx.fillStyle="#fff";ctx.font="900 5px system-ui";ctx.textAlign="center";ctx.fillText("VODKA",0,4);
+    }
+    ctx.restore();
+    // Angry bottle-gang face: heavy brows, glowing eyes and a crooked snarl.
+    ctx.fillStyle="#211923";ctx.beginPath();ctx.ellipse(-4,-10,2.4,3.2,0,0,Math.PI*2);ctx.ellipse(4,-10,2.4,3.2,0,0,Math.PI*2);ctx.fill();
+    ctx.strokeStyle="#211923";ctx.lineWidth=2.2;ctx.beginPath();ctx.moveTo(-8,-15);ctx.lineTo(-2,-13);ctx.moveTo(8,-15);ctx.lineTo(2,-13);ctx.stroke();
+    ctx.fillStyle="#5a1725";ctx.beginPath();ctx.moveTo(-5,-1);ctx.lineTo(6,-3);ctx.lineTo(4,3);ctx.lineTo(-3,4);ctx.closePath();ctx.fill();
+    ctx.fillStyle="#fff0d0";ctx.fillRect(-3,-2,2,3);ctx.fillRect(2,-3,2,3);
   }else if(m.kind==="marksman"){
-    ctx.save();ctx.rotate(-.25);rounded(-7,-17,14,31,5);ctx.fillStyle="#b8f5e6";ctx.fill();rounded(-4,-12,8,18,2);ctx.fillStyle="#e9fff7";ctx.fill();ctx.fillStyle="#50c5b2";ctx.fillRect(-3,-8,6,9);ctx.fillStyle="#d9e6ed";ctx.fillRect(-2,-24,4,8);ctx.fillRect(-10,-25,20,3);ctx.restore();
+    // Detailed medical syringe with needle, barrel, graduations and plunger.
+    ctx.save();ctx.rotate(-.38);
+    ctx.strokeStyle="#dce8ef";ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(0,-31);ctx.lineTo(0,-40);ctx.stroke();
+    ctx.fillStyle="#dce8ef";ctx.beginPath();ctx.moveTo(-2,-39);ctx.lineTo(0,-47);ctx.lineTo(2,-39);ctx.fill();
+    rounded(-7,-29,14,39,4);ctx.fillStyle="#d8f6f0";ctx.fill();ctx.strokeStyle="#6a9c9b";ctx.lineWidth=1.5;ctx.stroke();
+    ctx.fillStyle="#65c8b7";ctx.fillRect(-5,-23,10,23);
+    ctx.strokeStyle="#416f70";ctx.lineWidth=1;for(let yy=-19;yy<0;yy+=6){ctx.beginPath();ctx.moveTo(3,yy);ctx.lineTo(6,yy);ctx.stroke();}
+    ctx.fillStyle="#dce8ef";ctx.fillRect(-3,-34,6,5);ctx.fillRect(-11,-35,22,3);ctx.fillRect(-2,10,4,8);ctx.fillRect(-10,17,20,3);
+    // Neon-green fluid, tiny stoner shades and a playful vapor curl.
+    ctx.fillStyle="#69e6a2";ctx.fillRect(-5,-12,10,11);
+    ctx.fillStyle="#142b35";rounded(-9,-25,8,5,2);ctx.fill();rounded(1,-25,8,5,2);ctx.fill();
+    ctx.strokeStyle="#142b35";ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(-1,-23);ctx.lineTo(1,-23);ctx.stroke();
+    ctx.strokeStyle="#9af5d0";ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(8,-31);ctx.bezierCurveTo(17,-39,5,-43,12,-49);ctx.stroke();
+    ctx.restore();
   }else if(m.kind==="heavy"){
-    ctx.beginPath();ctx.moveTo(-15,-12);ctx.lineTo(-8,-20);ctx.lineTo(12,-17);ctx.lineTo(16,-7);ctx.lineTo(12,13);ctx.lineTo(-11,15);ctx.lineTo(-16,4);ctx.closePath();ctx.fillStyle="#9b7955";ctx.fill();ctx.strokeStyle="#d4b68a";ctx.lineWidth=2;ctx.stroke();
-    for(let i=0;i<5;i++){ctx.fillStyle="rgba(48,34,25,.35)";ctx.beginPath();ctx.arc(-8+i*4,Math.sin(i*4)*7,2,0,Math.PI*2);ctx.fill();}
+    // Resinous hashish brick with bevelled edges, pressed texture and gold flecks.
+    ctx.beginPath();ctx.moveTo(-15,-12);ctx.lineTo(-10,-20);ctx.lineTo(8,-22);ctx.lineTo(16,-13);ctx.lineTo(15,9);ctx.lineTo(8,16);ctx.lineTo(-12,14);ctx.lineTo(-17,5);ctx.closePath();
+    const stone=ctx.createLinearGradient(-14,-18,14,16);stone.addColorStop(0,"#c49a62");stone.addColorStop(.45,"#806044");stone.addColorStop(1,"#493322");ctx.fillStyle=stone;ctx.fill();ctx.strokeStyle="#e0bd85";ctx.lineWidth=2;ctx.stroke();
+    ctx.fillStyle="rgba(238,204,139,.55)";ctx.beginPath();ctx.moveTo(-8,-12);ctx.lineTo(5,-17);ctx.lineTo(11,-10);ctx.lineTo(-3,-5);ctx.closePath();ctx.fill();
+    for(let i=0;i<18;i++){ctx.fillStyle=i%2?"rgba(35,24,16,.48)":"rgba(241,206,140,.62)";ctx.beginPath();ctx.arc(Math.sin(i*8)*12,Math.cos(i*5)*10,1.5,0,Math.PI*2);ctx.fill();}
+    // Pressed resin stamp and cracked, crumbly edge.
+    ctx.strokeStyle="#d8b77c";ctx.lineWidth=1.8;ctx.beginPath();ctx.moveTo(-5,-5);ctx.lineTo(0,-12);ctx.lineTo(6,-5);ctx.lineTo(4,3);ctx.lineTo(-4,3);ctx.closePath();ctx.stroke();
+    ctx.fillStyle="#e0c58e";ctx.font="900 7px system-ui";ctx.textAlign="center";ctx.fillText("H",0,1);
   }else{
-    ctx.save();ctx.rotate(-.55);rounded(-5,-19,10,38,4);ctx.fillStyle="#eee8d8";ctx.fill();ctx.fillStyle="#b98a57";ctx.fillRect(-5,9,10,9);ctx.fillStyle="#ff7a42";ctx.beginPath();ctx.arc(0,19,3,0,Math.PI*2);ctx.fill();ctx.restore();
+    // Hand-rolled cannabis joint: tapered paper, twisted end and glowing tip.
+    ctx.save();ctx.rotate(-.58);
+    ctx.fillStyle="#e9dfc5";ctx.strokeStyle="#b7a98c";ctx.lineWidth=1.3;
+    ctx.beginPath();ctx.moveTo(-4,-20);ctx.lineTo(4,-20);ctx.lineTo(5,14);ctx.lineTo(0,20);ctx.lineTo(-5,14);ctx.closePath();ctx.fill();ctx.stroke();
+    ctx.fillStyle="#c58b4d";ctx.fillRect(-4,10,8,5);
+    ctx.fillStyle="#ff5b28";ctx.beginPath();ctx.arc(0,18,3.5,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle="rgba(255,180,90,.5)";ctx.beginPath();ctx.arc(0,18,6,0,Math.PI*2);ctx.fill();
+    ctx.restore();
   }
   if(blue&&(m.shield||0)>0){ctx.strokeStyle="rgba(125,255,205,.9)";ctx.lineWidth=2;ctx.beginPath();ctx.arc(0,0,22,0,Math.PI*2);ctx.stroke();}
-  if(m.hp>1){rounded(-12,-27,24,5,3);ctx.fillStyle="rgba(0,0,0,.4)";ctx.fill();rounded(-12,-27,24*(m.hp/(m.maxHp||3)),5,3);ctx.fillStyle=blue?"#8ff5d0":"#ffe19b";ctx.fill();}
+  if(m.hp>1){rounded(-12,-29,24,5,3);ctx.fillStyle="rgba(0,0,0,.4)";ctx.fill();rounded(-12,-29,24*(m.hp/(m.maxHp||3)),5,3);ctx.fillStyle=blue?"#8ff5d0":"#ffe19b";ctx.fill();}
   ctx.restore();
 }
 function drawCannon(t) {
-  const x=S.cannonX,y=H-140,cannon=S.user?.selected_cannon||"standard";ctx.save();ctx.translate(x,y);
-  ctx.shadowColor="rgba(63,215,255,.5)";ctx.shadowBlur=24;ctx.fillStyle="rgba(39,180,225,.16)";ctx.beginPath();ctx.ellipse(0,42,86,24,0,0,Math.PI*2);ctx.fill();
+  const x=S.cannonX,y=H-140,cannon=S.user?.selected_cannon||"standard";
+  ctx.save();ctx.translate(x,y);
+  ctx.fillStyle="rgba(39,180,225,.16)";ctx.beginPath();ctx.ellipse(0,43,86,24,0,0,Math.PI*2);ctx.fill();
   if(cannon==="standard"){
-    ctx.fillStyle="#55bd68";ctx.strokeStyle="#c5f1a0";ctx.lineWidth=3;
-    for(let i=0;i<7;i++){const a=-Math.PI/2+(i-3)*.31;ctx.beginPath();ctx.moveTo(0,18);ctx.quadraticCurveTo(Math.cos(a)*47,Math.sin(a)*48,Math.cos(a)*9,Math.sin(a)*68);ctx.quadraticCurveTo(Math.cos(a)*3,Math.sin(a)*26,0,18);ctx.fill();ctx.stroke();}
-    ctx.fillStyle="#e5f6c6";ctx.fillRect(-3,-45,6,66);
+    // Full, symmetrical seven-point cannabis leaf, spread like a Canadian maple silhouette.
+    ctx.shadowColor="rgba(77,222,102,.6)";ctx.shadowBlur=15;
+    ctx.fillStyle="#36a852";ctx.strokeStyle="#b9ef9a";ctx.lineWidth=2.2;
+    const tips=[[0,-88],[-12,-69],[-31,-82],[-29,-57],[-55,-66],[-45,-42],[-72,-38],[-51,-18],[-68,-4],[-39,-2],[-45,25],[-20,14],[-9,42],[0,24],[9,42],[20,14],[45,25],[39,-2],[68,-4],[51,-18],[72,-38],[45,-42],[55,-66],[29,-57],[31,-82],[12,-69]];
+    ctx.beginPath();ctx.moveTo(0,36);ctx.lineTo(...tips[0]);
+    for(let i=1;i<tips.length;i++)ctx.lineTo(...tips[i]);
+    ctx.lineTo(0,36);ctx.closePath();ctx.fill();ctx.stroke();
+    ctx.shadowBlur=0;ctx.strokeStyle="#d8f5b5";ctx.lineWidth=2.5;ctx.beginPath();
+    ctx.moveTo(0,30);ctx.lineTo(0,-79);
+    for(const side of [-1,1]){ctx.moveTo(0,-10);ctx.lineTo(side*48,-48);ctx.moveTo(0,-3);ctx.lineTo(side*62,-30);ctx.moveTo(0,10);ctx.lineTo(side*38,4);ctx.moveTo(0,20);ctx.lineTo(side*22,29);}
+    ctx.stroke();
   }else if(cannon==="assault"){
-    ctx.fillStyle="#8c9a67";ctx.strokeStyle="#d5e0a7";ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(-48,25);ctx.lineTo(-38,-23);ctx.lineTo(-10,-48);ctx.lineTo(38,-35);ctx.lineTo(52,12);ctx.lineTo(24,43);ctx.lineTo(-30,42);ctx.closePath();ctx.fill();ctx.stroke();
-    for(let i=0;i<9;i++){ctx.fillStyle="rgba(40,40,30,.25)";ctx.beginPath();ctx.arc(Math.sin(i*7)*28,Math.cos(i*3)*18,3,0,Math.PI*2);ctx.fill();}
+    // Large resin/hashish stone weapon.
+    const g=ctx.createLinearGradient(-45,-60,45,45);g.addColorStop(0,"#c69a62");g.addColorStop(.5,"#866044");g.addColorStop(1,"#493321");
+    ctx.fillStyle=g;ctx.strokeStyle="#dfbd87";ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(-48,25);ctx.lineTo(-42,-33);ctx.lineTo(-19,-56);ctx.lineTo(31,-50);ctx.lineTo(49,-19);ctx.lineTo(43,35);ctx.lineTo(18,49);ctx.lineTo(-34,43);ctx.closePath();ctx.fill();ctx.stroke();
+    ctx.fillStyle="rgba(245,207,137,.55)";ctx.beginPath();ctx.moveTo(-27,-27);ctx.lineTo(14,-43);ctx.lineTo(31,-20);ctx.lineTo(-8,-9);ctx.closePath();ctx.fill();
+    for(let i=0;i<22;i++){ctx.fillStyle=i%2?"rgba(38,25,15,.35)":"rgba(240,202,130,.5)";ctx.beginPath();ctx.arc(Math.sin(i*7)*35,Math.cos(i*4)*32,2,0,Math.PI*2);ctx.fill();}
   }else if(cannon==="rapid"){
-    ctx.fillStyle="#e7e1d0";rounded(-17,-62,34,104,13);ctx.fill();ctx.fillStyle="#c89b5c";ctx.fillRect(-17,10,34,30);ctx.fillStyle="#f1eee5";ctx.fillRect(-11,-68,22,10);ctx.fillRect(-5,-76,10,8);
+    // Oversized joint-shaped rapid cannon.
+    ctx.save();ctx.rotate(-.12);rounded(-18,-72,36,112,13);ctx.fillStyle="#e9dfc5";ctx.fill();ctx.strokeStyle="#b7a98c";ctx.lineWidth=2;ctx.stroke();
+    ctx.fillStyle="#c58b4d";ctx.fillRect(-18,17,36,16);ctx.fillStyle="#ff6a30";ctx.beginPath();ctx.arc(0,33,8,0,Math.PI*2);ctx.fill();ctx.restore();
   }else if(cannon==="siege"){
-    ctx.fillStyle="#7e8d92";ctx.strokeStyle="#d8e4e6";ctx.lineWidth=4;rounded(-54,-38,108,85,18);ctx.fill();ctx.stroke();ctx.fillStyle="#263b45";rounded(-19,-80,38,55,10);ctx.fill();ctx.fillStyle="#a8d7e1";ctx.beginPath();ctx.arc(0,-54,9,0,Math.PI*2);ctx.fill();
+    // Heavy pressed-resin slab with a reinforced firing barrel.
+    ctx.fillStyle="#76543a";ctx.strokeStyle="#d5b17b";ctx.lineWidth=4;rounded(-54,-38,108,85,18);ctx.fill();ctx.stroke();
+    ctx.fillStyle="#b88a55";rounded(-21,-83,42,58,12);ctx.fill();ctx.stroke();
+    ctx.fillStyle="#3e2a1c";ctx.beginPath();ctx.arc(0,-60,11,0,Math.PI*2);ctx.fill();
+    for(let i=0;i<12;i++){ctx.fillStyle="rgba(239,201,133,.4)";ctx.beginPath();ctx.arc(Math.sin(i*9)*39,Math.cos(i*5)*27,2,0,Math.PI*2);ctx.fill();}
   }else{
-    ctx.fillStyle="#d6e0e5";ctx.strokeStyle="#fff0b5";ctx.lineWidth=4;rounded(-52,-30,104,78,22);ctx.fill();ctx.stroke();ctx.fillStyle="#e6c45f";rounded(-18,-73,36,55,12);ctx.fill();ctx.fillStyle="#253d4a";ctx.font="900 18px system-ui";ctx.textAlign="center";ctx.fillText("B",0,12);
+    // Bastion: fortified cannabis flower bud.
+    ctx.fillStyle="#397b48";ctx.strokeStyle="#b7e29b";ctx.lineWidth=3;
+    for(let i=0;i<9;i++){const a=i*Math.PI*2/9;ctx.beginPath();ctx.ellipse(Math.cos(a)*15,Math.sin(a)*16-10,15,28,a,0,Math.PI*2);ctx.fill();ctx.stroke();}
+    ctx.fillStyle="#6dbb68";ctx.beginPath();ctx.arc(0,-10,19,0,Math.PI*2);ctx.fill();
+    for(let i=0;i<22;i++){ctx.fillStyle="#e0d68b";ctx.beginPath();ctx.arc(Math.sin(i*7)*25,Math.cos(i*3)*28-10,1.5,0,Math.PI*2);ctx.fill();}
   }
-  ctx.shadowBlur=0;ctx.fillStyle="rgba(20,30,30,.75)";ctx.beginPath();ctx.ellipse(0,45,57,14,0,0,Math.PI*2);ctx.fill();ctx.restore();
+  ctx.fillStyle="rgba(20,30,30,.75)";ctx.beginPath();ctx.ellipse(0,45,57,14,0,0,Math.PI*2);ctx.fill();
+  ctx.restore();
 }
 function drawHud() {
   panel(20,178,178,76,18);
